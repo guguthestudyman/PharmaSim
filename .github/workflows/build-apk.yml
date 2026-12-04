@@ -70,9 +70,21 @@ jobs:
               -dname "CN=PharmaSim Release,O=PharmaSim,C=BR"
           fi
 
+          FINGERPRINTS=$(keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASS" -alias upload 2>/dev/null | grep -E "SHA1:|SHA256:" | sed 's/^[[:space:]]*//' || true)
+
           echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
           echo "STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
           echo "KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+
+          {
+            echo "### Assinatura do APK Release"
+            echo "- Alias: \`upload\`"
+            if [ -n "$FINGERPRINTS" ]; then
+              echo '```text'
+              echo "$FINGERPRINTS"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build Signed Release APK
         run: |

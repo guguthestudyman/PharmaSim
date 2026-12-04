@@ -4,6 +4,8 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
+import com.example.ai.AppCheckDiagnostics
 import com.example.ai.DrugBankAiService
 import com.example.data.local.PharmaDatabase
 import com.example.data.model.AntimicrobialSubtype
@@ -243,17 +245,42 @@ class PharmaViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI DrugBank synthesis timed out", e)
                 _aiUiState.value = AiAddUiState.Error(
-                    "Tempo esgotado ao consultar o Gemini. Verifique a conexão e tente novamente."
+                    "Tempo esgotado ao consultar o Gemini. Verifique a conexão e tente novamente.\n" +
+                        "[Build: ${BuildConfig.BUILD_TYPE} | ${AppCheckDiagnostics.statusSummary}]"
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI DrugBank synthesis failed", e)
-                _aiUiState.value = AiAddUiState.Error(
-                    e.localizedMessage ?: "Falha ao sintetizar ficha farmacológica via Firebase AI."
-                )
+                _aiUiState.value = AiAddUiState.Error(formatAiFailureMessage(e))
             }
         }
+    }
+
+    private fun formatAiFailureMessage(e: Exception): String {
+        val rawMessage = buildString {
+            append(e.localizedMessage ?: e::class.simpleName ?: "Erro desconhecido")
+            val causeMsg = e.cause?.localizedMessage
+            if (!causeMsg.isNullOrBlank() && causeMsg !in toString()) {
+                append(" (").append(causeMsg).append(")")
+            }
+        }
+        val lower = rawMessage.lowercase()
+        val hint = when {
+            BuildConfig.DEBUG ->
+                "Este APK foi compilado em modo Debug e o Firebase App Check bloqueia celulares físicos sem token de depuração. Gere e instale o APK Release."
+            "403" in lower || "app check" in lower || "attestation" in lower || "recaptcha" in lower || "api key" in lower ->
+                "Falha de autorização do Firebase App Check / assinatura SHA-256 ou reCAPTCHA no aparelho."
+            else -> null
+        }
+        return buildString {
+            if (hint != null) {
+                appendLine(hint)
+                appendLine()
+            }
+            appendLine("Detalhe: $rawMessage")
+            append("[Build: ${BuildConfig.BUILD_TYPE} | ${AppCheckDiagnostics.statusSummary}]")
+        }.trim()
     }
 
     fun deleteCustomDrug(drug: DrugEntity) {
