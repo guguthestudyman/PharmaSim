@@ -267,6 +267,8 @@ class PharmaViewModel(application: Application) : AndroidViewModel(application) 
         }
         val lower = rawMessage.lowercase()
         val hint = when {
+            "firebaseapp is not initialized" in lower || "initializeapp" in lower ->
+                "O Firebase não foi inicializado neste APK porque o arquivo app/google-services.json não estava presente no build do GitHub."
             BuildConfig.DEBUG ->
                 "Este APK foi compilado em modo Debug e o Firebase App Check bloqueia celulares físicos sem token de depuração. Gere e instale o APK Release."
             "403" in lower || "app check" in lower || "attestation" in lower || "recaptcha" in lower || "api key" in lower ->
