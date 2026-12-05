@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @font-face {
   font-family: "Space Grotesk";
@@ -25,12 +26,12 @@
 }
 
 :root {
-  --bg-void: #F3F7FB;
+  --bg-void: #F4F7FA;
   --bg-surface: #FFFFFF;
-  --bg-surface-2: #E8F0F8;
-  --border-subtle: #CBD8E6;
-  --text-primary: #0B1929;
-  --text-muted: #526A84;
+  --bg-surface-2: #EBF1F6;
+  --border-subtle: #D5E0EB;
+  --text-primary: #0F1E2E;
+  --text-muted: #4E647A;
   --cyan-accent: #0094B8;
   --emerald-accent: #059669;
   --amber-accent: #D97706;

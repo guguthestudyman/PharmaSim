@@ -15,12 +15,16 @@ import {
   drawCellLabel,
   drawLine,
   drawOutcomeBanner,
+  drawSceneLabel,
   fillCircle,
-  strokeCircle,
-  strokeRoundRect,
+  fillOval,
   fillRoundRect,
+  strokeCircle,
+  strokeOval,
+  strokeRoundRect,
   withAlpha,
 } from './canvasPrimitives';
+import { drawExclusiveCustomSimulationOverlay } from './cells/exclusiveCustomScene';
 import {
   drawAcinarExocrinaLayout,
   drawAdrenocorticalLayout,
@@ -371,6 +375,155 @@ function drawEpitelioBronquicoLayout(
   drawOutcomeBanner(ctx, profile.outcomeBanner, { x: left + bw * 0.5, y: top + bh + 14 }, COLORS.BioEmerald, outcome, w, h);
 }
 
+function drawCustomCellChassis(
+  ctx: CanvasRenderingContext2D,
+  cellType: TargetCellTypeId,
+  accent: string,
+  w: number,
+  h: number,
+  minD: number,
+  progress: number,
+  outcome: number
+) {
+  const cx = w * 0.56;
+  const cy = h * 0.52;
+  const r = minD * 0.31;
+
+  switch (cellType) {
+    case 'NEURONIO': {
+      fillCircle(ctx, w * 0.43, h * 0.34, minD * 0.19, withAlpha(COLORS.NeuralIndigo, 0.14));
+      strokeCircle(ctx, w * 0.43, h * 0.34, minD * 0.19, withAlpha(COLORS.NeuralIndigo, 0.65), 2.5);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(w * 0.24, h * 0.66);
+      ctx.quadraticCurveTo(w * 0.56, h * 0.58, w * 0.88, h * 0.66);
+      ctx.lineTo(w * 0.88, h * 0.86);
+      ctx.lineTo(w * 0.24, h * 0.86);
+      ctx.closePath();
+      ctx.fillStyle = withAlpha(accent, 0.11);
+      ctx.fill();
+      ctx.strokeStyle = withAlpha(accent, 0.7);
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'CARDIOMIOCITO': {
+      const left = w * 0.22;
+      const top = h * 0.28;
+      const cw = w * 0.68;
+      const ch = h * 0.48;
+      fillRoundRect(ctx, left, top, cw, ch, 22, withAlpha(accent, 0.1));
+      strokeRoundRect(ctx, left, top, cw, ch, 22, withAlpha(accent, 0.72), 2.5);
+      for (let i = 1; i <= 4; i++) {
+        const zx = left + i * (cw / 5);
+        drawLine(ctx, zx, top + 16, zx, top + ch - 16, 'rgba(255,255,255,0.16)', 2);
+      }
+      break;
+    }
+    case 'HEPATOCITO': {
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i <= 5; i++) {
+        const a = (i * 60 * Math.PI) / 180;
+        const px = cx + r * Math.cos(a);
+        const py = cy + r * Math.sin(a);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = withAlpha(COLORS.AmberEnzyme, 0.1);
+      ctx.fill();
+      ctx.strokeStyle = withAlpha(COLORS.AmberEnzyme, 0.75);
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
+      fillCircle(ctx, cx, cy, r * 0.3, withAlpha(COLORS.NeuralIndigo, 0.2));
+      break;
+    }
+    case 'NEFRON': {
+      const glom = { x: w * 0.33, y: h * 0.44 };
+      fillCircle(ctx, glom.x, glom.y, minD * 0.12, withAlpha(COLORS.CrimsonAlert, 0.16));
+      strokeCircle(ctx, glom.x, glom.y, minD * 0.12, withAlpha(COLORS.CrimsonAlert, 0.7), 2.5);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(glom.x + minD * 0.12, glom.y);
+      ctx.lineTo(w * 0.64, h * 0.44);
+      ctx.lineTo(w * 0.64, h * 0.76);
+      ctx.lineTo(w * 0.8, h * 0.76);
+      ctx.lineTo(w * 0.8, h * 0.36);
+      ctx.strokeStyle = withAlpha(COLORS.SkyKidney, 0.45);
+      ctx.lineWidth = 16;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'ENTEROCITO':
+    case 'EPITELIO_BRONQUICO': {
+      const left = w * 0.25;
+      const top = h * 0.33;
+      const bw = w * 0.6;
+      const bh = h * 0.46;
+      for (let i = 0; i <= 8; i++) {
+        const mx = left + 16 + i * ((bw - 32) / 8);
+        const sway = cellType === 'EPITELIO_BRONQUICO' ? Math.sin(progress * 4 * Math.PI + i * 0.5) * 4 : 0;
+        drawLine(ctx, mx, top, mx + sway, top - 18, withAlpha(accent, 0.75), 4, 'round');
+      }
+      fillRoundRect(ctx, left, top, bw, bh, 16, withAlpha(accent, 0.1));
+      strokeRoundRect(ctx, left, top, bw, bh, 16, withAlpha(accent, 0.72), 2.5);
+      break;
+    }
+    case 'BACTERIA':
+    case 'FUNGO':
+    case 'PROTOZOARIO':
+    case 'HELMINTO': {
+      const rx = minD * 0.34;
+      const ry = minD * 0.27;
+      fillOval(ctx, cx - rx, cy - ry, rx * 2, ry * 2, withAlpha(accent, 0.12 * (1 - 0.3 * outcome)));
+      strokeOval(
+        ctx,
+        cx - rx,
+        cy - ry,
+        rx * 2,
+        ry * 2,
+        withAlpha(accent, 0.78),
+        cellType === 'BACTERIA' ? 6 : 3.5,
+        outcome > 0.45 ? [14, 7 * outcome] : undefined
+      );
+      fillCircle(ctx, cx + r * 0.22, cy, r * 0.26, withAlpha(COLORS.NeuralIndigo, 0.22));
+      break;
+    }
+    case 'VIRUS': {
+      fillCircle(ctx, cx, cy, r * 1.05, withAlpha(COLORS.OncologyViolet, 0.13));
+      strokeCircle(ctx, cx, cy, r * 1.05, withAlpha(COLORS.OncologyViolet, 0.75), 2.5);
+      for (let i = 0; i < 10; i++) {
+        const a = (i * 36 * Math.PI) / 180;
+        drawLine(
+          ctx,
+          cx + r * 1.05 * Math.cos(a),
+          cy + r * 1.05 * Math.sin(a),
+          cx + r * 1.24 * Math.cos(a),
+          cy + r * 1.24 * Math.sin(a),
+          withAlpha(accent, 0.7),
+          2.4
+        );
+      }
+      break;
+    }
+    default: {
+      fillCircle(ctx, cx, cy, r, withAlpha(accent, 0.11));
+      strokeCircle(ctx, cx, cy, r, withAlpha(accent, 0.75), 2.6);
+      fillCircle(ctx, cx + r * 0.18, cy - r * 0.1, r * 0.34, withAlpha(COLORS.NeuralIndigo, 0.22));
+      strokeCircle(ctx, cx + r * 0.18, cy - r * 0.1, r * 0.34, withAlpha(COLORS.NeuralIndigo, 0.5), 1.6);
+      break;
+    }
+  }
+
+  drawSceneLabel(ctx, 'Simulação Molecular Exclusiva', { x: w * 0.22, y: h * 0.06 + 14 }, accent, w, h);
+}
+
 export const TargetCellDiagramCanvas: React.FC<TargetCellDiagramCanvasProps> = ({
   cellType,
   drugName,
@@ -412,112 +565,135 @@ export const TargetCellDiagramCanvas: React.FC<TargetCellDiagramCanvasProps> = (
       const outcome = clamp((clampedProgress - 0.68) / 0.32, 0, 1);
       const minD = Math.min(w, h);
 
-      switch (cellType) {
-        case 'CELULA_BETA_PANCREATICA':
-          drawBetaPancreaticaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'CELULA_ALFA_PANCREATICA':
-          drawAlfaPancreaticaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'CELULA_GAMA_PANCREATICA':
-          drawGamaPancreaticaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'CELULA_HIPOFISARIA':
-          drawHipofisariaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'CELULA_PARATIREOIDE':
-          drawParatireoideLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'CELULA_ADRENOCORTICAL':
-          drawAdrenocorticalLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'CELULA_ACINAR_EXOCRINA':
-          drawAcinarExocrinaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'CELULA_ESPLENICA_TIMOCITO':
-          drawEsplenicaTimocitoLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'CELULA_GONADAL':
-          drawGonadalLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'NEURONIO':
-          drawNeuronioLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'CARDIOMIOCITO':
-          drawCardiomiocitoLayout(ctx, mechanismProfile, w, h, clampedProgress, outcome);
-          break;
-        case 'ENDOTELIO_VASCULAR':
-          drawEndotelioVascularLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'PLAQUETA':
-          drawPlaquetaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'CELULA_IMUNE_MASTOCITO':
-          drawCelulaImuneLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'CELULA_PARIETAL_GASTRICA':
-          drawParietalGastricaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'HEPATOCITO':
-          drawMiniHepatocyteLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'ENTEROCITO':
-          drawEnterocitoLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'NEFRON':
-          drawNefronLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'EPITELIO_BRONQUICO':
-          drawEpitelioBronquicoLayout(ctx, mechanismProfile, w, h, clampedProgress, outcome);
-          break;
-        case 'MUSCULO_LISO_BRONQUICO':
-          drawMusculoLisoBronquicoLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'ADIPOCITO_MUSCULO':
-          drawAdipocitoMusculoLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'OSSO_OSTEOCLASTO':
-          drawOssoOsteoclastoLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'TIREOCITO':
-          drawTireocitoLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'UROTELIO_PROSTATA':
-          drawUrotelioProstataLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'CELULA_TUMORAL':
-          drawTumorLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'BACTERIA':
-          drawBacteriaBySubtype(ctx, bacteriaSubtype, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'PROTOZOARIO':
-          if (protozoaSubtype === 'GIARDIA_LAMBLIA') {
-            drawProtozoaGiardia(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          } else if (protozoaSubtype === 'LEISHMANIA_TRYPANOSOMA' || protozoaSubtype === 'TOXOPLASMA_GONDII') {
-            drawProtozoaKinetoplastOrApicoplast(ctx, protozoaSubtype, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          } else {
-            drawProtozoarioLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+      if (mechanismProfile.customSimulation) {
+        drawCustomCellChassis(
+          ctx,
+          cellType,
+          mechanismProfile.customSimulation.accentColor || mechanismProfile.accentColor,
+          w,
+          h,
+          minD,
+          clampedProgress,
+          outcome
+        );
+        drawExclusiveCustomSimulationOverlay(
+          ctx,
+          mechanismProfile.customSimulation,
+          drugName,
+          w,
+          h,
+          minD,
+          clampedProgress,
+          outcome
+        );
+      } else {
+        switch (cellType) {
+          case 'CELULA_BETA_PANCREATICA':
+            drawBetaPancreaticaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'CELULA_ALFA_PANCREATICA':
+            drawAlfaPancreaticaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'CELULA_GAMA_PANCREATICA':
+            drawGamaPancreaticaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'CELULA_HIPOFISARIA':
+            drawHipofisariaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'CELULA_PARATIREOIDE':
+            drawParatireoideLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'CELULA_ADRENOCORTICAL':
+            drawAdrenocorticalLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'CELULA_ACINAR_EXOCRINA':
+            drawAcinarExocrinaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'CELULA_ESPLENICA_TIMOCITO':
+            drawEsplenicaTimocitoLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'CELULA_GONADAL':
+            drawGonadalLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'NEURONIO':
+            drawNeuronioLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'CARDIOMIOCITO':
+            drawCardiomiocitoLayout(ctx, mechanismProfile, w, h, clampedProgress, outcome);
+            break;
+          case 'ENDOTELIO_VASCULAR':
+            drawEndotelioVascularLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'PLAQUETA':
+            drawPlaquetaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'CELULA_IMUNE_MASTOCITO':
+            drawCelulaImuneLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'CELULA_PARIETAL_GASTRICA':
+            drawParietalGastricaLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'HEPATOCITO':
+            drawMiniHepatocyteLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'ENTEROCITO':
+            drawEnterocitoLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'NEFRON':
+            drawNefronLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'EPITELIO_BRONQUICO':
+            drawEpitelioBronquicoLayout(ctx, mechanismProfile, w, h, clampedProgress, outcome);
+            break;
+          case 'MUSCULO_LISO_BRONQUICO':
+            drawMusculoLisoBronquicoLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'ADIPOCITO_MUSCULO':
+            drawAdipocitoMusculoLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'OSSO_OSTEOCLASTO':
+            drawOssoOsteoclastoLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'TIREOCITO':
+            drawTireocitoLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'UROTELIO_PROSTATA':
+            drawUrotelioProstataLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'CELULA_TUMORAL':
+            drawTumorLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'BACTERIA':
+            drawBacteriaBySubtype(ctx, bacteriaSubtype, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'PROTOZOARIO':
+            if (protozoaSubtype === 'GIARDIA_LAMBLIA') {
+              drawProtozoaGiardia(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            } else if (protozoaSubtype === 'LEISHMANIA_TRYPANOSOMA' || protozoaSubtype === 'TOXOPLASMA_GONDII') {
+              drawProtozoaKinetoplastOrApicoplast(ctx, protozoaSubtype, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            } else {
+              drawProtozoarioLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            }
+            break;
+          case 'FUNGO':
+            drawFungoBySubtype(ctx, fungusSubtype, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            break;
+          case 'VIRUS': {
+            drawVirusLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            const vMeta = VIRUS_SUBTYPES.find((v) => v.id === virusSubtype);
+            if (vMeta) {
+              drawCellLabel(ctx, `Tipo: ${vMeta.displayName}`, { x: w * 0.24, y: h * 0.16 }, COLORS.ElectricCyan, w, h);
+            }
+            break;
           }
-          break;
-        case 'FUNGO':
-          drawFungoBySubtype(ctx, fungusSubtype, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          break;
-        case 'VIRUS': {
-          drawVirusLayout(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          const vMeta = VIRUS_SUBTYPES.find((v) => v.id === virusSubtype);
-          if (vMeta) {
-            drawCellLabel(ctx, `Tipo: ${vMeta.displayName}`, { x: w * 0.24, y: h * 0.16 }, COLORS.ElectricCyan, w, h);
-          }
-          break;
+          case 'HELMINTO':
+            if (helminthSubtype === 'PLATELMINTO') {
+              drawHelmintoPlatelminto(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            } else {
+              drawRealisticHelminto(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
+            }
+            break;
         }
-        case 'HELMINTO':
-          if (helminthSubtype === 'PLATELMINTO') {
-            drawHelmintoPlatelminto(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          } else {
-            drawRealisticHelminto(ctx, mechanismProfile, w, h, minD, clampedProgress, outcome);
-          }
-          break;
       }
 
       // Left-rail 3-stage interactive trajectory

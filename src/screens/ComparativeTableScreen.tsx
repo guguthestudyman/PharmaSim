@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Mic, PlayCircle, Search, Sparkles, Trash2, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { BookOpen, Mic, PlayCircle, Search, Sparkles, Star, Trash2, X } from 'lucide-react';
 import { usePharma } from '../context/PharmaContext';
 import {
   ANTIMICROBIAL_SUBTYPES,
@@ -34,11 +34,21 @@ export const ComparativeTableScreen: React.FC = () => {
     deleteCustomDrug,
     openAiDialog,
     openAiDialogAndSynthesize,
+    favoritesMap,
+    favoritesCount,
+    toggleFavorite,
+    openStudyDrawer,
     showToast,
   } = usePharma();
 
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [listening, setListening] = useState(false);
   const stopVoiceRef = useRef<(() => void) | null>(null);
+
+  const displayedDrugs = useMemo(() => {
+    if (!favoritesOnly) return filteredDrugs;
+    return filteredDrugs.filter((d) => Boolean(favoritesMap[d.id]));
+  }, [filteredDrugs, favoritesOnly, favoritesMap]);
 
   const handleVoiceSearch = () => {
     if (listening) {
@@ -70,7 +80,7 @@ export const ComparativeTableScreen: React.FC = () => {
             Tabela Comparativa Farmacoterapêutica
           </h1>
           <p className="text-xs text-[var(--text-muted)]">
-            {filteredDrugs.length} fármacos exibidos • Toque para simular no Corpo PK
+            <span className="font-mono-code tabular-nums">{displayedDrugs.length}</span> fármacos exibidos · Toque para simular no Corpo PK
           </p>
         </div>
         <button
@@ -79,7 +89,7 @@ export const ComparativeTableScreen: React.FC = () => {
           className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-bold text-[var(--cyan-accent)] transition hover:bg-cyan-500/25"
         >
           <Sparkles className="h-3.5 w-3.5" />
-          <span>+ IA</span>
+          <span>+ IA / Manual</span>
         </button>
       </div>
 
@@ -124,16 +134,29 @@ export const ComparativeTableScreen: React.FC = () => {
         <button
           type="button"
           onClick={() => {
+            setFavoritesOnly(false);
             setAreaFilter(null);
             setAntimicrobialFilter(null);
           }}
           className={`shrink-0 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-            areaFilter === null && antimicrobialFilter === null
+            !favoritesOnly && areaFilter === null && antimicrobialFilter === null
               ? 'border-[var(--cyan-accent)] bg-cyan-500/20 text-[var(--cyan-accent)]'
               : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
           }`}
         >
           Todos
+        </button>
+        <button
+          type="button"
+          onClick={() => setFavoritesOnly((prev) => !prev)}
+          className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+            favoritesOnly
+              ? 'border-amber-400 bg-amber-500/20 text-amber-500'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+          }`}
+        >
+          <Star className={`h-3 w-3 ${favoritesOnly ? 'fill-current' : ''}`} />
+          <span>Favoritos ({favoritesCount})</span>
         </button>
         {THERAPEUTIC_AREAS.map((area) => (
           <button
@@ -177,7 +200,7 @@ export const ComparativeTableScreen: React.FC = () => {
 
       {/* Scrollable Table */}
       <div className="min-h-[340px] flex-1 overflow-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-        {filteredDrugs.length === 0 ? (
+        {displayedDrugs.length === 0 ? (
           <div className="flex h-full flex-col items-start justify-center gap-3 p-6">
             <p className="text-sm font-semibold text-[var(--text-primary)]">
               {searchQuery.trim()
@@ -223,8 +246,9 @@ export const ComparativeTableScreen: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]/60">
-              {filteredDrugs.map((drug) => {
+              {displayedDrugs.map((drug) => {
                 const isSelected = drug.id === selectedDrug?.id;
+                const isFav = Boolean(favoritesMap[drug.id]);
                 const sub = resolveSubtype(drug);
                 const subLabel = sub.id !== 'NONE' ? sub.displayName : resolveArea(drug).shortLabel;
                 const organLabel = resolveOrgan(drug).displayName;
@@ -246,7 +270,7 @@ export const ComparativeTableScreen: React.FC = () => {
                         className={`text-xs font-bold ${
                           drug.isFeaturedDocDrug
                             ? 'text-[var(--cyan-accent)]'
-                            : drug.isAiGenerated
+                            : drug.isAiGenerated || drug.isManualCustom
                               ? 'text-purple-400'
                               : 'text-[var(--text-primary)]'
                         }`}
@@ -255,8 +279,9 @@ export const ComparativeTableScreen: React.FC = () => {
                       </p>
                       <p className="font-mono-code text-[11px] text-[var(--text-muted)]">
                         {drug.drugBankId}
-                        {drug.isFeaturedDocDrug ? ' • DOC' : ''}
-                        {drug.isAiGenerated ? ' • IA' : ''}
+                        {drug.isFeaturedDocDrug ? ' · DOC' : ''}
+                        {drug.isAiGenerated ? ' · IA' : ''}
+                        {drug.isManualCustom ? ' · Manual' : ''}
                       </p>
                     </td>
 
@@ -312,6 +337,33 @@ export const ComparativeTableScreen: React.FC = () => {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
+                              void toggleFavorite(drug);
+                            }}
+                            className={`rounded-lg p-1 ${
+                              isFav
+                                ? 'text-amber-500 hover:bg-amber-500/20'
+                                : 'text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)]'
+                            }`}
+                            title={isFav ? 'Remover favorito' : 'Favoritar'}
+                          >
+                            <Star className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              selectDrug(drug);
+                              openStudyDrawer('notes');
+                            }}
+                            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--cyan-accent)]"
+                            title={`Anotações de ${drug.name}`}
+                          >
+                            <BookOpen className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
                               selectDrug(drug);
                               setActiveTab('simulator');
                             }}
@@ -320,7 +372,7 @@ export const ComparativeTableScreen: React.FC = () => {
                           >
                             <PlayCircle className="h-4 w-4" />
                           </button>
-                          {drug.isAiGenerated && (
+                          {(drug.isAiGenerated || drug.isManualCustom) && (
                             <button
                               type="button"
                               onClick={(e) => {

@@ -1,13 +1,17 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Accessibility,
+  BookOpen,
+  ClipboardCheck,
   FlaskConical,
   Home as HomeIcon,
   Mic,
   Microscope,
   Play,
   Search,
+  ShieldCheck,
   Sparkles,
+  Star,
   Table2,
   X,
 } from 'lucide-react';
@@ -43,6 +47,12 @@ export const HomeScreen: React.FC = () => {
     setSearchQuery,
     openAiDialog,
     openAiDialogAndSynthesize,
+    openAuthModal,
+    openStudyDrawer,
+    authUser,
+    favoritesCount,
+    notesCount,
+    completedCaseIds,
     showToast,
   } = usePharma();
 
@@ -156,6 +166,71 @@ export const HomeScreen: React.FC = () => {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Study & Cloud Account Quick Bar */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => openStudyDrawer('cases')}
+          className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition hover:border-emerald-400"
+        >
+          <ClipboardCheck className="h-4 w-4 shrink-0 text-emerald-500" />
+          <div className="min-w-0">
+            <p className="truncate text-xs font-bold text-[var(--text-primary)]">Casos Clínicos</p>
+            <p className="font-mono-code text-[11px] tabular-nums text-[var(--text-muted)]">
+              {completedCaseIds.length}/6 concluídos
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openStudyDrawer('notes')}
+          className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition hover:border-amber-400"
+        >
+          <Star className="h-4 w-4 shrink-0 text-amber-500" />
+          <div className="min-w-0">
+            <p className="truncate text-xs font-bold text-[var(--text-primary)]">Favoritos</p>
+            <p className="font-mono-code text-[11px] tabular-nums text-[var(--text-muted)]">
+              {favoritesCount} salvos
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openStudyDrawer('notes')}
+          className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition hover:border-[var(--cyan-accent)]"
+        >
+          <BookOpen className="h-4 w-4 shrink-0 text-[var(--cyan-accent)]" />
+          <div className="min-w-0">
+            <p className="truncate text-xs font-bold text-[var(--text-primary)]">Notas Clínicas</p>
+            <p className="font-mono-code text-[11px] tabular-nums text-[var(--text-muted)]">
+              {notesCount} anotações
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={openAuthModal}
+          className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition hover:border-[var(--cyan-accent)]"
+        >
+          <ShieldCheck
+            className={`h-4 w-4 shrink-0 ${
+              authUser?.emailVerified ? 'text-emerald-500' : 'text-[var(--cyan-accent)]'
+            }`}
+          />
+          <div className="min-w-0">
+            <p className="truncate text-xs font-bold text-[var(--text-primary)]">
+              {authUser ? 'Conta & Segurança' : 'Entrar na Nuvem'}
+            </p>
+            <p className="truncate text-[11px] text-[var(--text-muted)]">
+              {authUser?.emailVerified ? 'Sincronização ativa' : 'Salvar na conta'}
+            </p>
+          </div>
+        </button>
       </div>
 
       {/* Quick Search & Voice Control Hub */}
@@ -337,7 +412,7 @@ export const HomeScreen: React.FC = () => {
         className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold text-[var(--cyan-accent)] transition hover:border-[var(--cyan-accent)] hover:bg-[var(--bg-surface-2)]"
       >
         <Sparkles className="h-4 w-4" />
-        <span>Extrair Novo Fármaco via DrugBank + Gemini</span>
+        <span>Adicionar Fármaco (DrugBank + IA ou Cadastro Manual)</span>
       </button>
 
       {/* Keep HomeIcon imported cleanly */}

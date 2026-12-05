@@ -1,15 +1,22 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   ArrowLeftRight,
+  BookOpen,
   Check,
+  CheckCircle2,
   ExternalLink,
   FlaskConical,
   Mic,
   Microscope,
   Pause,
   Play,
+  Save,
   Search,
+  ShieldAlert,
   Sparkles,
+  Star,
   X,
 } from 'lucide-react';
 import { PkCurveCanvas } from '../components/canvas/PkCurveCanvas';
@@ -21,7 +28,11 @@ import {
   resolveCellType,
   resolveOrgan,
 } from '../types/pharma';
-import { computeNormalizedConcentration } from '../utils/pkMath';
+import {
+  analyzeDrugInteraction,
+  computePkTelemetry,
+  computeRegimeConcentration,
+} from '../utils/pkMath';
 import { cleanSpokenDrugQuery, startPortugueseVoiceRecognition } from '../utils/voiceHelper';
 
 export const VirtualBodyScreen: React.FC = () => {
@@ -32,43 +43,103 @@ export const VirtualBodyScreen: React.FC = () => {
     pkTimeHours,
     isPkPlaying,
     doseFactor,
+    multiDose,
+    intervalHours,
+    coadministeredDrugId,
     isDarkTheme,
+    favoritesMap,
     selectDrug,
     selectOrgan,
     setPkTimeHours,
     togglePkPlay,
     setDoseFactor,
+    setMultiDose,
+    setIntervalHours,
+    setCoadministeredDrugId,
     setActiveTab,
     openAiDialog,
     openAiDialogAndSynthesize,
+    openStudyDrawer,
+    toggleFavorite,
+    saveCurrentSimulation,
     showToast,
   } = usePharma();
 
   const [showCatalogPicker, setShowCatalogPicker] = useState(false);
-
-  if (!selectedDrug) return null;
+  const [showSaveSimBox, setShowSaveSimBox] = useState(false);
+  const [simTitleInput, setSimTitleInput] = useState('');
+  const [simNoteInput, setSimNoteInput] = useState('');
 
   const featuredAndAiDrugs = useMemo(
-    () => allDrugs.filter((d) => d.isFeaturedDocDrug || d.isAiGenerated),
+    () => allDrugs.filter((d) => d.isFeaturedDocDrug || d.isAiGenerated || d.isManualCustom),
     [allDrugs]
   );
 
+  const coadministeredDrug = useMemo(
+    () => allDrugs.find((d) => d.id === coadministeredDrugId) ?? null,
+    [allDrugs, coadministeredDrugId]
+  );
+
+  const interactionReport = useMemo(() => {
+    if (!selectedDrug || !coadministeredDrug) return null;
+    return analyzeDrugInteraction(selectedDrug, coadministeredDrug);
+  }, [selectedDrug, coadministeredDrug]);
+
+  const sortedInteractionOptions = useMemo(() => {
+    if (!selectedDrug) return [];
+    return allDrugs.filter((d) => d.id !== selectedDrug.id);
+  }, [allDrugs, selectedDrug]);
+
+  if (!selectedDrug) return null;
+
   const primaryOrganMeta = resolveOrgan(selectedDrug);
   const inspectedOrganMeta = VIRTUAL_ORGAN_MAP[selectedOrgan];
+  const displayTimeHours = multiDose ? Math.min(48, pkTimeHours * 2) : pkTimeHours;
   const plasmaPercent = Math.round(
-    computeNormalizedConcentration(selectedDrug, pkTimeHours, doseFactor) * 100
+    computeRegimeConcentration(
+      selectedDrug,
+      displayTimeHours,
+      doseFactor,
+      multiDose,
+      intervalHours
+    ) * 100
+  );
+
+  const telemetry = computePkTelemetry(
+    selectedDrug,
+    displayTimeHours,
+    doseFactor,
+    multiDose,
+    intervalHours
   );
 
   const drugBankUrl = selectedDrug.drugBankId.startsWith('DB')
     ? `https://go.drugbank.com/drugs/${selectedDrug.drugBankId}`
     : `https://go.drugbank.com/unearth/q?query=${encodeURIComponent(selectedDrug.name)}`;
 
+  const isFav = Boolean(favoritesMap[selectedDrug.id]);
+
+  const handleSaveSimSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const defaultTitle = `${selectedDrug.name} · ${
+      multiDose ? `q${intervalHours}h` : 'Dose Única'
+    } (${doseFactor.toFixed(1)}x)`;
+    await saveCurrentSimulation(
+      simTitleInput.trim() || defaultTitle,
+      coadministeredDrugId,
+      simNoteInput
+    );
+    setSimTitleInput('');
+    setSimNoteInput('');
+    setShowSaveSimBox(false);
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-3.5 px-4 py-3 pb-24 md:pb-6">
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="font-display text-base font-bold text-[var(--text-primary)] sm:text-lg">
-          Avaliação Avançada & Simulador PK
+          Atlas Anatômico & Simulador Farmacocinético
         </h1>
         <button
           type="button"
@@ -80,7 +151,7 @@ export const VirtualBodyScreen: React.FC = () => {
         </button>
       </div>
 
-      {/* Featured + AI Drug Quick Chips */}
+      {/* Featured + AI + Manual Drug Quick Chips */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
         {featuredAndAiDrugs.map((d) => {
           const active = d.id === selectedDrug.id;
@@ -95,7 +166,7 @@ export const VirtualBodyScreen: React.FC = () => {
                   : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-cyan-500/40'
               }`}
             >
-              {d.isAiGenerated ? `IA: ${d.name}` : d.name}
+              {d.isAiGenerated ? `IA: ${d.name}` : d.isManualCustom ? `Manual: ${d.name}` : d.name}
             </button>
           );
         })}
@@ -105,30 +176,52 @@ export const VirtualBodyScreen: React.FC = () => {
           className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-bold text-[var(--cyan-accent)] transition hover:bg-cyan-500/20"
         >
           <Sparkles className="h-3.5 w-3.5" />
-          <span>+ Adicionar com IA</span>
+          <span>+ Adicionar IA / Manual</span>
         </button>
       </div>
 
       {/* Active Drug Header Banner */}
       <div className="space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] p-3.5">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-2.5">
           <div className="min-w-0 flex-1">
             <h2 className="font-display text-lg font-bold text-[var(--cyan-accent)] sm:text-xl">
               {selectedDrug.name}
             </h2>
             <p className="text-xs text-[var(--text-muted)]">
-              {selectedDrug.drugClass} • {selectedDrug.drugBankId}
+              {selectedDrug.drugClass} · {selectedDrug.drugBankId}
             </p>
           </div>
-          <a
-            href={drugBankUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-bold text-[var(--cyan-accent)] transition hover:bg-cyan-500/25"
-          >
-            <span>DrugBank</span>
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void toggleFavorite(selectedDrug)}
+              className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2.5 text-xs font-bold transition ${
+                isFav
+                  ? 'border-amber-400 bg-amber-500/20 text-amber-500'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-amber-400'
+              }`}
+            >
+              <Star className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} />
+              <span>{isFav ? 'Favorito' : 'Favoritar'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openStudyDrawer('notes')}
+              className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-bold text-[var(--text-primary)] transition hover:border-[var(--cyan-accent)]"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-[var(--cyan-accent)]" />
+              <span>Notas</span>
+            </button>
+            <a
+              href={drugBankUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-2.5 text-xs font-bold text-[var(--cyan-accent)] transition hover:bg-cyan-500/25"
+            >
+              <span>DrugBank</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
         </div>
 
         {/* 6 PK Stat Boxes */}
@@ -150,7 +243,7 @@ export const VirtualBodyScreen: React.FC = () => {
             <span className="font-display text-sm font-bold text-[var(--text-primary)]">
               Atlas Anatômico Virtual (Toque no Órgão)
             </span>
-            <span className="text-xs font-semibold text-emerald-400">
+            <span className="text-xs font-semibold text-emerald-500">
               Alvo: {primaryOrganMeta.displayName}
             </span>
           </div>
@@ -184,35 +277,163 @@ export const VirtualBodyScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: PK Simulator & Organ Mechanism */}
+        {/* Right: PK Simulator, Clinical Interaction Checker & Organ Mechanism */}
         <div className="flex flex-col gap-3.5">
-          {/* PK Curve Card */}
+          {/* Interactive PK Curve Card */}
           <div className="space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 className="font-display text-sm font-bold text-[var(--text-primary)]">
-                  Simulador PK (Cp vs Tempo)
-                </h3>
-                <p className="font-mono-code text-xs font-semibold text-[var(--cyan-accent)]">
-                  t = {pkTimeHours.toFixed(1)}h • Cp = {plasmaPercent}% Cmax • Dose {doseFactor.toFixed(1)}x
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h3 className="font-display text-sm font-bold text-[var(--text-primary)]">
+                    Simulador PK Interativo (Arraste no Gráfico)
+                  </h3>
+                </div>
+                <p className="font-mono-code text-xs font-semibold tabular-nums text-[var(--cyan-accent)]">
+                  t = {displayTimeHours.toFixed(1)}h · Cp = {plasmaPercent}% Cmax · Dose{' '}
+                  {doseFactor.toFixed(1)}x
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={togglePkPlay}
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-cyan-500/20 text-[var(--cyan-accent)] transition hover:bg-cyan-500/30"
-                aria-label={isPkPlaying ? 'Pausar PK' : 'Reproduzir PK'}
-              >
-                {isPkPlaying ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5" />}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowSaveSimBox((v) => !v)}
+                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-2.5 text-[11px] font-bold text-[var(--text-primary)] transition hover:border-[var(--cyan-accent)]"
+                  title="Salvar simulação atual na conta"
+                >
+                  <Save className="h-3.5 w-3.5 text-[var(--cyan-accent)]" />
+                  <span className="hidden sm:inline">Salvar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={togglePkPlay}
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-cyan-500/20 text-[var(--cyan-accent)] transition hover:bg-cyan-500/30"
+                  aria-label={isPkPlaying ? 'Pausar PK' : 'Reproduzir PK'}
+                >
+                  {isPkPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
 
-            <div className="h-[180px] w-full overflow-hidden rounded-xl bg-[var(--bg-void)]">
+            {showSaveSimBox && (
+              <form
+                onSubmit={(e) => void handleSaveSimSubmit(e)}
+                className="space-y-2 rounded-xl border border-cyan-500/35 bg-[var(--bg-void)] p-3 text-xs"
+              >
+                <input
+                  type="text"
+                  value={simTitleInput}
+                  onChange={(e) => setSimTitleInput(e.target.value)}
+                  placeholder={`Título (ex: ${selectedDrug.name} q${intervalHours}h)`}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                />
+                <input
+                  type="text"
+                  value={simNoteInput}
+                  onChange={(e) => setSimNoteInput(e.target.value)}
+                  placeholder="Nota clínica do cenário (opcional)..."
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                />
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowSaveSimBox(false)}
+                    className="rounded-lg px-2.5 py-1 text-[11px] text-[var(--text-muted)]"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-[var(--cyan-accent)] px-3 py-1 text-[11px] font-bold text-[#07111C]"
+                  >
+                    Salvar Cenário
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Single vs Multi-Dose & Telemetry Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-void)] px-2.5 py-1.5 text-[11px]">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setMultiDose(false)}
+                  className={`rounded-lg px-2 py-1 font-bold transition ${
+                    !multiDose
+                      ? 'bg-cyan-500/20 text-[var(--cyan-accent)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  Dose Única
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMultiDose(true)}
+                  className={`rounded-lg px-2 py-1 font-bold transition ${
+                    multiDose
+                      ? 'bg-cyan-500/20 text-[var(--cyan-accent)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  Múltiplas Doses
+                </button>
+                {multiDose && (
+                  <div className="ml-1 flex items-center gap-1">
+                    {[8, 12, 24].map((tau) => (
+                      <button
+                        key={tau}
+                        type="button"
+                        onClick={() => setIntervalHours(tau)}
+                        className={`font-mono-code rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                          intervalHours === tau
+                            ? 'border-[var(--cyan-accent)] text-[var(--cyan-accent)]'
+                            : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+                        }`}
+                      >
+                        q{tau}h
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <span
+                className={`inline-flex items-center gap-1 font-bold ${
+                  telemetry.therapeuticWindowStatus === 'ACIMA_MTC'
+                    ? 'text-red-500'
+                    : telemetry.therapeuticWindowStatus === 'JANELA_TERAPEUTICA'
+                      ? 'text-emerald-500'
+                      : 'text-amber-500'
+                }`}
+              >
+                {telemetry.therapeuticWindowStatus === 'ACIMA_MTC' ? (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    <span>Acima MTC</span>
+                  </>
+                ) : telemetry.therapeuticWindowStatus === 'JANELA_TERAPEUTICA' ? (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>Janela Terapêutica</span>
+                  </>
+                ) : (
+                  <>
+                    <Activity className="h-3.5 w-3.5" />
+                    <span>Subterapêutica</span>
+                  </>
+                )}
+              </span>
+            </div>
+
+            <div className="h-[190px] w-full overflow-hidden rounded-xl bg-[var(--bg-void)]">
               <PkCurveCanvas
                 drug={selectedDrug}
                 pkTimeHours={pkTimeHours}
                 doseFactor={doseFactor}
                 isDark={isDarkTheme}
+                multiDose={multiDose}
+                intervalHours={intervalHours}
+                coadministeredDrug={coadministeredDrug}
+                onTimeScrub={setPkTimeHours}
               />
             </div>
 
@@ -227,23 +448,112 @@ export const VirtualBodyScreen: React.FC = () => {
               aria-label="Tempo farmacocinético em horas"
             />
 
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-[var(--text-muted)]">Ajuste de Dose:</span>
-              {[0.5, 1.0, 1.5, 2.0].map((factor) => (
-                <button
-                  key={factor}
-                  type="button"
-                  onClick={() => setDoseFactor(factor)}
-                  className={`font-mono-code rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
-                    doseFactor === factor
-                      ? 'border-[var(--cyan-accent)] bg-cyan-500/20 text-[var(--cyan-accent)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-void)] text-[var(--text-muted)]'
-                  }`}
-                >
-                  {factor.toFixed(1)}x
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-[var(--text-muted)]">Dose:</span>
+                {[0.5, 1.0, 1.5, 2.0].map((factor) => (
+                  <button
+                    key={factor}
+                    type="button"
+                    onClick={() => setDoseFactor(factor)}
+                    className={`font-mono-code rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums transition ${
+                      doseFactor === factor
+                        ? 'border-[var(--cyan-accent)] bg-cyan-500/20 text-[var(--cyan-accent)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-void)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {factor.toFixed(1)}x
+                  </button>
+                ))}
+              </div>
+              <p className="font-mono-code text-[11px] tabular-nums text-[var(--text-muted)]">
+                ke {telemetry.kePerHour.toFixed(2)}h⁻¹ · t_ss ~{telemetry.steadyStateHours}h
+                {multiDose ? ` · R=${telemetry.accumulationRatio}x` : ''}
+              </p>
             </div>
+          </div>
+
+          {/* Clinical Drug-Drug Interaction Checker (Co-administration) */}
+          <div className="space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <ShieldAlert className="h-4 w-4 text-amber-500" />
+                <h3 className="font-display text-sm font-bold text-[var(--text-primary)]">
+                  Verificador de Interação Clínica (Co-administração)
+                </h3>
+              </div>
+              {coadministeredDrug && (
+                <button
+                  type="button"
+                  onClick={() => setCoadministeredDrugId('')}
+                  className="text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  Limpar
+                </button>
+              )}
+            </div>
+
+            <select
+              value={coadministeredDrugId}
+              onChange={(e) => setCoadministeredDrugId(e.target.value)}
+              aria-label="Selecionar fármaco co-administrado"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-void)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--cyan-accent)] focus:outline-none"
+            >
+              <option value="">
+                Comparar curva PK & analisar interações com outro fármaco...
+              </option>
+              {sortedInteractionOptions.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({d.cypRole || d.drugClass})
+                </option>
+              ))}
+            </select>
+
+            {interactionReport && (
+              <div
+                className={`space-y-2 rounded-xl border p-3 text-xs ${
+                  interactionReport.severity === 'ALTA'
+                    ? 'border-red-500/45 bg-red-500/10'
+                    : interactionReport.severity === 'MODERADA'
+                      ? 'border-amber-500/45 bg-amber-500/10'
+                      : interactionReport.severity === 'BAIXA'
+                        ? 'border-cyan-500/45 bg-cyan-500/10'
+                        : 'border-emerald-500/45 bg-emerald-500/10'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[var(--text-primary)]">
+                    {interactionReport.headline}
+                  </span>
+                  <span
+                    className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      interactionReport.severity === 'ALTA'
+                        ? 'bg-red-500 text-white'
+                        : interactionReport.severity === 'MODERADA'
+                          ? 'bg-amber-500 text-[#07111C]'
+                          : interactionReport.severity === 'BAIXA'
+                            ? 'bg-cyan-500 text-[#07111C]'
+                            : 'bg-emerald-500 text-[#07111C]'
+                    }`}
+                  >
+                    Risco {interactionReport.severity}
+                  </span>
+                </div>
+                {interactionReport.pkMechanisms.map((m, i) => (
+                  <p key={`pk-${i}`} className="text-[11px] text-[var(--text-primary)]">
+                    <strong>PK:</strong> {m}
+                  </p>
+                ))}
+                {interactionReport.pdMechanisms.map((m, i) => (
+                  <p key={`pd-${i}`} className="text-[11px] text-[var(--text-primary)]">
+                    <strong>PD:</strong> {m}
+                  </p>
+                ))}
+                <p className="text-[11px] font-semibold text-[var(--cyan-accent)]">
+                  Conduta: {interactionReport.clinicalRecommendation}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Inspected Organ Details & Actions */}
@@ -256,7 +566,7 @@ export const VirtualBodyScreen: React.FC = () => {
             </div>
 
             {selectedOrgan === primaryOrganMeta.id ? (
-              <p className="text-xs font-bold text-emerald-400">
+              <p className="text-xs font-bold text-emerald-500">
                 Local Primário de Ação: {selectedDrug.molecularTarget}
               </p>
             ) : (
@@ -279,7 +589,7 @@ export const VirtualBodyScreen: React.FC = () => {
             </div>
 
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-void)] p-2.5">
-              <span className="block text-[11px] font-bold text-amber-400">
+              <span className="block text-[11px] font-bold text-amber-500">
                 Reação Química / Molecular
               </span>
               <p className="font-mono-code mt-1 text-xs text-[var(--text-primary)]">
@@ -337,17 +647,19 @@ const PkStatPill: React.FC<{
 }> = ({ label, value, accent }) => {
   const cls =
     accent === 'cyan'
-      ? 'border-cyan-500/35 bg-cyan-500/10 text-cyan-400'
+      ? 'border-cyan-500/35 bg-cyan-500/10 text-cyan-500'
       : accent === 'emerald'
-        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
+        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-500'
         : accent === 'amber'
-          ? 'border-amber-500/35 bg-amber-500/10 text-amber-400'
+          ? 'border-amber-500/35 bg-amber-500/10 text-amber-500'
           : 'border-purple-500/35 bg-purple-500/10 text-purple-400';
 
   return (
     <div className={`shrink-0 rounded-xl border px-2.5 py-1.5 ${cls}`}>
       <span className="block text-[10px] font-semibold uppercase">{label}</span>
-      <span className="font-mono-code text-xs font-bold text-[var(--text-primary)]">{value}</span>
+      <span className="font-mono-code text-xs font-bold tabular-nums text-[var(--text-primary)]">
+        {value}
+      </span>
     </div>
   );
 };
@@ -475,13 +787,15 @@ const CatalogPickerModal: React.FC<CatalogPickerModalProps> = ({
                 <div className="min-w-0 flex-1">
                   <p
                     className={`truncate text-xs ${
-                      current ? 'font-bold text-[var(--cyan-accent)]' : 'font-semibold text-[var(--text-primary)]'
+                      current
+                        ? 'font-bold text-[var(--cyan-accent)]'
+                        : 'font-semibold text-[var(--text-primary)]'
                     }`}
                   >
                     {d.name}
                   </p>
                   <p className="truncate text-[11px] text-[var(--text-muted)]">
-                    {d.drugClass} • {d.drugBankId}
+                    {d.drugClass} · {d.drugBankId}
                   </p>
                 </div>
                 {current && <Check className="h-4 w-4 shrink-0 text-[var(--cyan-accent)]" />}

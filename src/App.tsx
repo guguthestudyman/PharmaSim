@@ -1,17 +1,23 @@
 import React from 'react';
 import {
   Accessibility,
+  BookOpen,
   FlaskConical,
   Home,
+  LogIn,
   Microscope,
   Moon,
+  ShieldCheck,
   Sparkles,
   Sun,
   Table2,
 } from 'lucide-react';
 import { AddDrugAiDialog } from './components/AddDrugAiDialog';
+import { AuthAccountModal } from './components/AuthAccountModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { StudyAndCasesDrawer } from './components/StudyAndCasesDrawer';
 import { PharmaProvider, usePharma } from './context/PharmaContext';
 import { ComparativeTableScreen } from './screens/ComparativeTableScreen';
 import { HepatocyteScreen } from './screens/HepatocyteScreen';
@@ -36,8 +42,17 @@ const PharmaSimShell: React.FC = () => {
     isDarkTheme,
     toggleTheme,
     openAiDialog,
+    openAuthModal,
+    openStudyDrawer,
+    authUser,
+    userProfile,
     toastMessage,
   } = usePharma();
+
+  const accountLabel = authUser
+    ? (userProfile?.displayName || authUser.displayName || authUser.email?.split('@')[0] || 'Conta')
+        .split(' ')[0]
+    : 'Entrar';
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[var(--bg-void)] text-[var(--text-primary)]">
@@ -51,12 +66,43 @@ const PharmaSimShell: React.FC = () => {
               className="h-8 w-8 shrink-0 rounded-lg border border-cyan-500/40 object-cover"
             />
             <span className="font-display truncate text-base font-bold sm:text-lg">
-              {selectedDrug ? `PharmaSim • ${selectedDrug.name}` : 'PharmaSim'}
+              {selectedDrug ? `PharmaSim · ${selectedDrug.name}` : 'PharmaSim'}
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <PWAInstallButton />
+
+            <button
+              type="button"
+              onClick={() => openStudyDrawer('notes')}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-2.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--cyan-accent)]"
+              aria-label="Estudo, Casos e Favoritos"
+              title="Estudo, Casos Clínicos e Favoritos"
+            >
+              <BookOpen className="h-4 w-4 text-[var(--cyan-accent)]" />
+              <span className="hidden sm:inline">Estudo</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openAuthModal}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition ${
+                authUser?.emailVerified
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
+                  : 'border-cyan-500/40 bg-cyan-500/15 text-[var(--cyan-accent)]'
+              }`}
+              aria-label={authUser ? 'Conta & Segurança' : 'Entrar ou Criar Conta'}
+              title={authUser ? 'Conta & Segurança' : 'Entrar ou Criar Conta'}
+            >
+              {authUser ? (
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+              ) : (
+                <LogIn className="h-4 w-4 shrink-0" />
+              )}
+              <span className="max-w-[84px] truncate">{accountLabel}</span>
+            </button>
+
             <button
               type="button"
               onClick={toggleTheme}
@@ -109,13 +155,13 @@ const PharmaSimShell: React.FC = () => {
         </main>
       </div>
 
-      {/* Floating Action Button (DrugBank + Gemini AI) */}
+      {/* Floating Action Button (DrugBank + Gemini AI / Manual) */}
       <button
         type="button"
         onClick={() => openAiDialog()}
         className="fixed bottom-20 right-4 z-40 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#00E5FF] text-[#06111C] shadow-lg shadow-cyan-500/30 transition hover:scale-105 hover:brightness-110 md:bottom-6 md:right-6"
-        aria-label="Adicionar fármaco com IA"
-        title="Adicionar fármaco com IA"
+        aria-label="Adicionar fármaco com IA ou manualmente"
+        title="Adicionar fármaco com IA ou manualmente"
       >
         <Sparkles className="h-5 w-5" />
       </button>
@@ -151,7 +197,7 @@ const PharmaSimShell: React.FC = () => {
         </div>
       </nav>
 
-      {/* Voice / Action Toast */}
+      {/* Action Toast */}
       {toastMessage && (
         <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-[var(--cyan-accent)]/50 bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)] shadow-xl md:bottom-8">
           {toastMessage}
@@ -159,15 +205,19 @@ const PharmaSimShell: React.FC = () => {
       )}
 
       <AddDrugAiDialog />
+      <AuthAccountModal />
+      <StudyAndCasesDrawer />
     </div>
   );
 };
 
 export function App() {
   return (
-    <PharmaProvider>
-      <PharmaSimShell />
-    </PharmaProvider>
+    <ErrorBoundary>
+      <PharmaProvider>
+        <PharmaSimShell />
+      </PharmaProvider>
+    </ErrorBoundary>
   );
 }
 

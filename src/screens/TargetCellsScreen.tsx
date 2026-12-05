@@ -1,5 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Pause, Play, RotateCcw, ShieldCheck } from 'lucide-react';
+import {
+  BookOpen,
+  CheckCircle2,
+  Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  Star,
+} from 'lucide-react';
 import { TargetCellDiagramCanvas } from '../components/canvas/TargetCellDiagramCanvas';
 import { usePharma } from '../context/PharmaContext';
 import { resolveImmunologicalOutcome } from '../data/mechanisms/immunologicalOutcome';
@@ -24,7 +34,18 @@ import {
 import { TARGET_CELL_MAP, TARGET_CELL_TYPES, resolveCellSteps, resolveCellType } from '../types/pharma';
 
 export const TargetCellsScreen: React.FC = () => {
-  const { allDrugs, selectedDrug, selectedCellType, selectCellType, selectDrug } = usePharma();
+  const {
+    allDrugs,
+    selectedDrug,
+    selectedCellType,
+    selectCellType,
+    selectDrug,
+    favoritesMap,
+    toggleFavorite,
+    openStudyDrawer,
+    generatingSimulationId,
+    generateExclusiveSimulationForDrug,
+  } = usePharma();
 
   const drugsForCell = useMemo(
     () => allDrugs.filter((d) => resolveCellType(d).id === selectedCellType),
@@ -37,6 +58,17 @@ export const TargetCellsScreen: React.FC = () => {
     }
     return drugsForCell[0] ?? selectedDrug;
   }, [selectedDrug, selectedCellType, drugsForCell]);
+
+  // Auto-generate an exclusive molecular simulation for previously saved custom drugs without customSimulation
+  useEffect(() => {
+    if (
+      activeDrug &&
+      (activeDrug.isAiGenerated || activeDrug.isManualCustom) &&
+      !activeDrug.customSimulation
+    ) {
+      void generateExclusiveSimulationForDrug(activeDrug, false);
+    }
+  }, [activeDrug, generateExclusiveSimulationForDrug]);
 
   const [bacteriaSubtype, setBacteriaSubtype] = useState<BacteriaSubtypeId>(() =>
     resolveBacteriaSubtype(activeDrug)
@@ -217,16 +249,63 @@ export const TargetCellsScreen: React.FC = () => {
               />
             )}
 
-            {/* Mechanism Badge */}
-            <div
-              className="rounded-xl border px-3 py-1.5 text-xs font-bold"
-              style={{
-                borderColor: `${mechanismProfile.accentColor}55`,
-                backgroundColor: `${mechanismProfile.accentColor}1A`,
-                color: mechanismProfile.accentColor,
-              }}
-            >
-              Mecanismo Animado: {mechanismProfile.title}
+            {/* Mechanism Badge + Exclusive Custom Simulation Bar */}
+            <div className="space-y-2">
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold"
+                style={{
+                  borderColor: `${mechanismProfile.accentColor}55`,
+                  backgroundColor: `${mechanismProfile.accentColor}1A`,
+                  color: mechanismProfile.accentColor,
+                }}
+              >
+                <span className="min-w-0 truncate">
+                  Mecanismo Animado: {mechanismProfile.title}
+                </span>
+                {activeDrug && (activeDrug.isAiGenerated || activeDrug.isManualCustom) && (
+                  <button
+                    type="button"
+                    disabled={generatingSimulationId === activeDrug.id}
+                    onClick={() => void generateExclusiveSimulationForDrug(activeDrug, true)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--cyan-accent)]/50 bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--cyan-accent)] transition hover:brightness-110 disabled:opacity-60"
+                  >
+                    {generatingSimulationId === activeDrug.id ? (
+                      <>
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <span>Gerando IA...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3 w-3" />
+                        <span>
+                          {activeDrug.customSimulation
+                            ? 'Regenerar Animação IA'
+                            : 'Gerar Animação IA'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {mechanismProfile.customSimulation && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-void)] px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
+                  <span>
+                    <strong className="text-[var(--text-primary)]">Cofator:</strong>{' '}
+                    {mechanismProfile.customSimulation.cofactorLabel}
+                  </span>
+                  <span>·</span>
+                  <span>
+                    <strong className="text-[var(--text-primary)]">Fluxo:</strong>{' '}
+                    {mechanismProfile.customSimulation.cellularFlow.replace(/_/g, ' ')}
+                  </span>
+                  <span>·</span>
+                  <span>
+                    <strong className="text-[var(--text-primary)]">Modo:</strong>{' '}
+                    {mechanismProfile.customSimulation.interactionMode.replace(/_/g, ' ')}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Canvas */}
@@ -348,14 +427,41 @@ export const TargetCellsScreen: React.FC = () => {
           <div className="space-y-3 lg:col-span-5">
             <div className="space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] p-4">
               <div className="flex items-start justify-between gap-2">
-                <h3 className="font-display text-base font-bold text-[var(--cyan-accent)]">
-                  {activeDrug.name} ({activeDrug.drugBankId})
-                </h3>
-                {activeDrug.molecularFormula && (
-                  <span className="font-mono-code shrink-0 rounded-lg bg-cyan-500/15 px-2 py-0.5 text-[11px] font-bold text-[var(--cyan-accent)]">
-                    {activeDrug.molecularFormula}
-                  </span>
-                )}
+                <div className="min-w-0">
+                  <h3 className="font-display text-base font-bold text-[var(--cyan-accent)]">
+                    {activeDrug.name} ({activeDrug.drugBankId})
+                  </h3>
+                  {activeDrug.molecularFormula && (
+                    <span className="font-mono-code mt-0.5 inline-block rounded-lg bg-cyan-500/15 px-2 py-0.5 text-[11px] font-bold text-[var(--cyan-accent)]">
+                      {activeDrug.molecularFormula}
+                    </span>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void toggleFavorite(activeDrug)}
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                      favoritesMap[activeDrug.id]
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-400'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-void)] text-[var(--text-muted)] hover:text-amber-400'
+                    }`}
+                    title={favoritesMap[activeDrug.id] ? 'Remover favorito' : 'Favoritar fármaco'}
+                    aria-label="Alternar favorito"
+                  >
+                    <Star
+                      className={`h-4 w-4 ${favoritesMap[activeDrug.id] ? 'fill-current' : ''}`}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openStudyDrawer('notes')}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-void)] px-2.5 text-[11px] font-semibold text-[var(--cyan-accent)] transition hover:border-[var(--cyan-accent)]"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    <span>Notas</span>
+                  </button>
+                </div>
               </div>
 
               {selectedCellType === 'BACTERIA' && (

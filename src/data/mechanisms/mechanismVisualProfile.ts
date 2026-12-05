@@ -1,6 +1,12 @@
 import { COLORS } from "../../components/canvas/canvasPrimitives";
-import type { DrugEntity } from "../../types/pharma";
-import { resolveArea, resolveCellType } from "../../types/pharma";
+import type {
+  CellularFlowType,
+  CustomMolecularSimulation,
+  DrugEntity,
+  InteractionModeType,
+  MoleculeShapeType,
+} from "../../types/pharma";
+import { resolveArea, resolveCellSteps, resolveCellType } from "../../types/pharma";
 
 export type MechanismArchetype =
   | "BACT_DDN_NO_MYCOLIC"
@@ -102,7 +108,7 @@ export type MechanismArchetype =
 
 export interface MechanismVisualProfile {
   drugId: string;
-  archetype: MechanismArchetype;
+  archetype: MechanismArchetype | string;
   title: string;
   targetLabel: string;
   reactantLabel: string;
@@ -110,6 +116,7 @@ export interface MechanismVisualProfile {
   stageLabels: string[];
   accentColor: string;
   secondaryColor: string;
+  customSimulation?: CustomMolecularSimulation;
 }
 
 export type BacteriaSubtypeId =
@@ -2249,11 +2256,133 @@ const EXPANDED_BY_ID: Record<string, MechanismVisualProfile> = {
   ),
 };
 
+export function buildExclusiveSimulationFromDrug(drug: DrugEntity): CustomMolecularSimulation {
+  const combined = `${drug.drugClass} ${drug.molecularTarget} ${drug.mechanismOfAction} ${drug.chemicalReaction} ${drug.cellularEffect}`.toLowerCase();
+  const cellId = resolveCellType(drug).id;
+
+  let cellularFlow: CellularFlowType = 'EXTERIOR_TO_MEMBRANE';
+  if (['BACTERIA', 'PROTOZOARIO', 'FUNGO', 'VIRUS', 'HELMINTO'].includes(cellId)) {
+    cellularFlow = 'PATHOGEN_ENVELOPE_TO_CORE';
+  } else if (cellId === 'NEURONIO') {
+    cellularFlow = 'SYNAPTIC_CLEFT_MODULATION';
+  } else if (/nuclear|dna|rna|ppar|rxr|vdr|erα|transcri|fator|genôm|nf-?κb|nfat/.test(combined)) {
+    cellularFlow = 'CYTOSOL_TO_NUCLEUS';
+  } else if (/mitoc|atp sintase|ros|nao-b|mao|respirat|cardiolipina/.test(combined)) {
+    cellularFlow = 'CYTOSOL_TO_MITOCHONDRIA';
+  } else if (/exocit|grânulo|insulina|glucagon|vesíc|pth|zimog/.test(combined)) {
+    cellularFlow = 'VESICLE_EXOCYTOSIS';
+  } else if (/intracel|citosol|quinase|ampk|calcineurin|dhfr|cyp|sglt|atpase/.test(combined)) {
+    cellularFlow = 'MEMBRANE_TO_CYTOSOL';
+  }
+
+  let interactionMode: InteractionModeType = 'INHIBITION';
+  if (/covalen|irrevers|alquila|ponte s-s|acilação|cys\d+|ser\d+/.test(combined)) {
+    interactionMode = 'COVALENT_BLOCK';
+  } else if (/alostér|pam|potencia/.test(combined)) {
+    interactionMode = 'ALLOSTERIC_PAM';
+  } else if (/poro|lise|ruptura|osmótic|perforina/.test(combined)) {
+    interactionMode = 'PORE_LYSIS';
+  } else if (/sirna|silenc|gene|repress|transcri/.test(combined)) {
+    interactionMode = 'GENE_SILENCING';
+  } else if (/agonista|ativador|estimul|abre|abertura|reposit/.test(combined)) {
+    interactionMode = 'ACTIVATION';
+  }
+
+  let moleculeShape: MoleculeShapeType = 'HEX_SMALL';
+  if (/anticorpo|mab\b|igg|biespec|car-t|fab|biológic/.test(combined) || /mab$/i.test(drug.name)) {
+    moleculeShape = 'ANTIBODY_Y';
+  } else if (/peptíd|insulina|glp-1|glucagon|octreot|desmopress|oxitoc/.test(combined)) {
+    moleculeShape = 'PEPTIDE_CHAIN';
+  } else if (/pró-fármaco|profármaco|ativad|ciclo|aduto/.test(combined)) {
+    moleculeShape = 'PRODRUG_RING';
+  } else if (/íon|quel|lítio|zn²|mg²|fe²|ca²|bismuto|cisplat/.test(combined)) {
+    moleculeShape = 'ION_COMPLEX';
+  }
+
+  const cofactorMatch = `${drug.chemicalReaction} ${drug.mechanismOfAction}`.match(
+    /(ATP|NADPH|NADP\+|NADH|F420H₂|GSH|Glutationa|Mg²⁺|Ca²⁺|Zn²⁺|Cl⁻|Na⁺|K⁺|H⁺|AMPc|GMPc|IP3|Heme|Fe²⁺|FAD|THF|NO•)/i
+  );
+  const cofactorLabel = cofactorMatch
+    ? `${cofactorMatch[1]} (${drug.cypRole ? drug.cypRole.split(',')[0].slice(0, 18) : 'Cofator Endógeno'})`.slice(0, 42)
+    : (drug.cypRole ? drug.cypRole.slice(0, 32) : 'Cofator Intracelular');
+
+  const rawSteps = resolveCellSteps(drug);
+  const stageLabels = rawSteps.slice(0, 3).map((step, i) => {
+    const clean = step.replace(/^\d+\.\s*/, '').trim();
+    const short = clean.length > 24 ? `${clean.slice(0, 21)}...` : clean;
+    return i === 2 ? `${i + 1}. ${short} ✓` : `${i + 1}. ${short}`;
+  });
+
+  const slug = drug.id.replace(/[^a-z0-9]+/gi, '_').slice(0, 28);
+  const accentPalette = ['#00E5FF', '#10B981', '#F59E0B', '#818CF8', '#C084FC', '#14B8A6'];
+  let hash = 0;
+  for (let i = 0; i < drug.name.length; i++) {
+    hash = (hash * 31 + drug.name.charCodeAt(i)) | 0;
+  }
+  const accentColor = accentPalette[Math.abs(hash) % accentPalette.length];
+  const secondaryColor =
+    interactionMode === 'PORE_LYSIS' || interactionMode === 'COVALENT_BLOCK'
+      ? '#FB7185'
+      : '#10B981';
+
+  const targetShort = (drug.molecularTarget || 'Alvo Molecular').slice(0, 36);
+  const reactionShort = (drug.chemicalReaction || drug.mechanismOfAction || 'Cascata Bioquímica').slice(0, 42);
+  const outcomeShort = (drug.cellularEffect || 'Resposta Celular Estabelecida').toUpperCase().slice(0, 48);
+
+  return {
+    archetype: `CUSTOM_${slug.toUpperCase()}`,
+    title: `${drug.name}: ${targetShort}`,
+    targetLabel: targetShort,
+    cofactorLabel,
+    reactantLabel: reactionShort,
+    pathwayLabel: (drug.phase1Pathway || drug.drugClass || 'Via Intracelular').slice(0, 40),
+    outcomeBanner: outcomeShort,
+    stageLabels,
+    accentColor,
+    secondaryColor,
+    cellularFlow,
+    interactionMode,
+    moleculeShape,
+    generatedByAi: Boolean(drug.isAiGenerated && !drug.isManualCustom),
+    generatedAtMillis: drug.createdAtMillis || Date.now(),
+  };
+}
+
 export function resolveMechanismVisualProfile(drug: DrugEntity | null | undefined): MechanismVisualProfile {
   if (!drug) {
     return {
       ...BY_ID["pretomanid"],
       drugId: "pretomanid",
+    };
+  }
+  if (drug.customSimulation) {
+    const sim = drug.customSimulation;
+    return {
+      drugId: drug.id,
+      archetype: sim.archetype,
+      title: sim.title,
+      targetLabel: sim.targetLabel,
+      reactantLabel: sim.reactantLabel,
+      outcomeBanner: sim.outcomeBanner,
+      stageLabels: sim.stageLabels,
+      accentColor: sim.accentColor,
+      secondaryColor: sim.secondaryColor,
+      customSimulation: sim,
+    };
+  }
+  if (drug.isAiGenerated || drug.isManualCustom) {
+    const sim = buildExclusiveSimulationFromDrug(drug);
+    return {
+      drugId: drug.id,
+      archetype: sim.archetype,
+      title: sim.title,
+      targetLabel: sim.targetLabel,
+      reactantLabel: sim.reactantLabel,
+      outcomeBanner: sim.outcomeBanner,
+      stageLabels: sim.stageLabels,
+      accentColor: sim.accentColor,
+      secondaryColor: sim.secondaryColor,
+      customSimulation: sim,
     };
   }
   const hit = BY_ID[drug.id] ?? EXPANDED_BY_ID[drug.id];

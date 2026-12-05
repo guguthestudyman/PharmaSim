@@ -259,6 +259,111 @@ const TARGET_CELL_TYPES = [
   'HELMINTO',
 ];
 
+const CELLULAR_FLOWS = [
+  'EXTERIOR_TO_MEMBRANE',
+  'MEMBRANE_TO_CYTOSOL',
+  'CYTOSOL_TO_NUCLEUS',
+  'CYTOSOL_TO_MITOCHONDRIA',
+  'PATHOGEN_ENVELOPE_TO_CORE',
+  'VESICLE_EXOCYTOSIS',
+  'SYNAPTIC_CLEFT_MODULATION',
+];
+
+const INTERACTION_MODES = [
+  'INHIBITION',
+  'ACTIVATION',
+  'ALLOSTERIC_PAM',
+  'COVALENT_BLOCK',
+  'PORE_LYSIS',
+  'GENE_SILENCING',
+];
+
+const MOLECULE_SHAPES = [
+  'HEX_SMALL',
+  'ANTIBODY_Y',
+  'PEPTIDE_CHAIN',
+  'ION_COMPLEX',
+  'PRODRUG_RING',
+];
+
+const customSimulationSchema = {
+  type: Type.OBJECT,
+  properties: {
+    title: {
+      type: Type.STRING,
+      description: 'Título curto e específico da animação molecular deste fármaco (máx 70 caracteres)',
+    },
+    targetLabel: {
+      type: Type.STRING,
+      description: 'Rótulo anatômico do sítio/receptor/enzima exata deste fármaco (ex: ATP Sintase F0F1 / Receptor GLP-1R)',
+    },
+    cofactorLabel: {
+      type: Type.STRING,
+      description: 'Cofator, íon, segundo mensageiro ou ligante endógeno envolvido (ex: Mg²⁺ / ATP / F420H2 / AMPc / NADH)',
+    },
+    reactantLabel: {
+      type: Type.STRING,
+      description: 'Reagente ou substrato bioquímico diretamente transformado ou bloqueado',
+    },
+    pathwayLabel: {
+      type: Type.STRING,
+      description: 'Via bioquímica ou cascata intracelular específica modulada',
+    },
+    outcomeBanner: {
+      type: Type.STRING,
+      description: 'Frase curta em maiúsculas do desfecho celular final (máx 55 caracteres)',
+    },
+    stageLabels: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: 'Exatamente 3 rótulos curtos das etapas da animação (1..., 2..., 3... ✓)',
+    },
+    accentColor: {
+      type: Type.STRING,
+      description: 'Cor hex de destaque dentre: #00E5FF, #10B981, #F59E0B, #818CF8, #C084FC, #F43F5E, #14B8A6',
+    },
+    secondaryColor: {
+      type: Type.STRING,
+      description: 'Cor hex secundária complementar dentre: #10B981, #00E5FF, #F59E0B, #FB7185, #38BDF8, #A855F7',
+    },
+    cellularFlow: {
+      type: Type.STRING,
+      enum: CELLULAR_FLOWS,
+      description: 'Trajetória celular exclusiva do fármaco até seu alvo subcelular',
+    },
+    interactionMode: {
+      type: Type.STRING,
+      enum: INTERACTION_MODES,
+      description: 'Mecânica visual predominante da interação fármaco-alvo-cofator',
+    },
+    moleculeShape: {
+      type: Type.STRING,
+      enum: MOLECULE_SHAPES,
+      description: 'Geometria molecular representada na animação',
+    },
+    cellStep1Entry: { type: Type.STRING, description: 'Etapa 1 na célula-alvo: captação ou ligação ao receptor/enzima' },
+    cellStep2Reaction: { type: Type.STRING, description: 'Etapa 2 na célula-alvo: reação com cofator/substrato' },
+    cellStep3Outcome: { type: Type.STRING, description: 'Etapa 3 na célula-alvo: desfecho estrutural/metabólico final' },
+  },
+  required: [
+    'title',
+    'targetLabel',
+    'cofactorLabel',
+    'reactantLabel',
+    'pathwayLabel',
+    'outcomeBanner',
+    'stageLabels',
+    'accentColor',
+    'secondaryColor',
+    'cellularFlow',
+    'interactionMode',
+    'moleculeShape',
+    'cellStep1Entry',
+    'cellStep2Reaction',
+    'cellStep3Outcome',
+  ],
+};
+
 const drugResponseSchema = {
   type: Type.OBJECT,
   properties: {
@@ -304,6 +409,7 @@ const drugResponseSchema = {
     biliaryRenalSplit: { type: Type.STRING, description: 'Proporção de excreção renal vs biliar/fecal' },
     clinicalIndications: { type: Type.STRING, description: 'Principais indicações clínicas' },
     interactionsAndToxicity: { type: Type.STRING, description: 'Principais interações medicamentosas e toxicidades' },
+    exclusiveSimulation: customSimulationSchema,
   },
   required: [
     'name',
@@ -336,6 +442,7 @@ const drugResponseSchema = {
     'biliaryRenalSplit',
     'clinicalIndications',
     'interactionsAndToxicity',
+    'exclusiveSimulation',
   ],
 };
 
@@ -354,6 +461,55 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
+function normalizeCustomSimulation(
+  rawSim: Record<string, unknown> | undefined,
+  drugSlug: string,
+  fallbackTarget: string,
+  fallbackName: string,
+  generatedByAi: boolean
+) {
+  const s = rawSim || {};
+  const validHex = (val: unknown, def: string) => {
+    const str = String(val || '').trim();
+    return /^#[0-9a-fA-F]{6}$/.test(str) ? str : def;
+  };
+  const rawStages = Array.isArray(s.stageLabels)
+    ? s.stageLabels.map((x) => String(x || '').trim()).filter(Boolean)
+    : [];
+  const stageLabels =
+    rawStages.length >= 3
+      ? rawStages.slice(0, 3)
+      : [
+          `1. Ligação ${fallbackName.slice(0, 18)}`,
+          `2. Modulação ${fallbackTarget.slice(0, 18)}`,
+          '3. Desfecho Celular ✓',
+        ];
+
+  return {
+    archetype: `CUSTOM_${drugSlug.toUpperCase().slice(0, 48)}`,
+    title: String(s.title || `Simulação Exclusiva: ${fallbackTarget}`).slice(0, 200),
+    targetLabel: String(s.targetLabel || fallbackTarget || 'Alvo Molecular').slice(0, 120),
+    cofactorLabel: String(s.cofactorLabel || 'Cofator / Segundo Mensageiro').slice(0, 120),
+    reactantLabel: String(s.reactantLabel || 'Substrato Celular').slice(0, 120),
+    pathwayLabel: String(s.pathwayLabel || 'Via de Sinalização Específica').slice(0, 160),
+    outcomeBanner: String(s.outcomeBanner || 'RESPOSTA MOLECULAR EXCLUSIVA CONCLUÍDA').slice(0, 160),
+    stageLabels,
+    accentColor: validHex(s.accentColor, '#00E5FF'),
+    secondaryColor: validHex(s.secondaryColor, '#10B981'),
+    cellularFlow: CELLULAR_FLOWS.includes(String(s.cellularFlow))
+      ? String(s.cellularFlow)
+      : 'EXTERIOR_TO_MEMBRANE',
+    interactionMode: INTERACTION_MODES.includes(String(s.interactionMode))
+      ? String(s.interactionMode)
+      : 'INHIBITION',
+    moleculeShape: MOLECULE_SHAPES.includes(String(s.moleculeShape))
+      ? String(s.moleculeShape)
+      : 'HEX_SMALL',
+    generatedByAi,
+    generatedAtMillis: Date.now(),
+  };
+}
+
 function sendSse(res: express.Response, event: string, data: unknown) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
@@ -364,6 +520,99 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'PharmaSim API' });
+  });
+
+  app.post('/api/drugs/synthesize-simulation', async (req, res) => {
+    const drug = req.body?.drug as Record<string, unknown> | undefined;
+    const drugName = String(drug?.name || '').trim();
+    if (!drugName || drugName.length < 2) {
+      res.status(400).json({ error: 'Dados do fármaco inválidos para gerar simulação.' });
+      return;
+    }
+
+    try {
+      const ai = getGeminiClient();
+      const targetCell = String(drug?.targetCellType || 'HEPATOCITO');
+      const target = String(drug?.molecularTarget || 'Alvo específico');
+      const mechanism = String(drug?.mechanismOfAction || '');
+      const reaction = String(drug?.chemicalReaction || '');
+      const effect = String(drug?.cellularEffect || '');
+      const drugClass = String(drug?.drugClass || '');
+      const formula = String(drug?.molecularFormula || '');
+
+      const systemInstruction = `Você é o arquiteto de simulações moleculares exclusivas do PharmaSim.
+Crie uma especificação visual e bioquímica ÚNICA para o fármaco informado, moldada ao seu alvo molecular exato, cofator/íon endógeno, trajetória subcelular e mecânica de interação.
+PROIBIDO copiar modelos ou rótulos genéricos de outros fármacos da mesma classe — use os elementos bioquímicos próprios deste fármaco.
+Responda estritamente no esquema JSON solicitado em português técnico conciso.`;
+
+      const contents = `Crie a simulação molecular exclusiva para este fármaco específico:
+- Nome: ${drugName} ${formula ? `(${formula})` : ''}
+- Classe: ${drugClass}
+- Célula-alvo: ${targetCell}
+- Alvo molecular: ${target}
+- Mecanismo de ação: ${mechanism}
+- Reação bioquímica: ${reaction}
+- Efeito celular: ${effect}
+
+Defina exatamente:
+1. targetLabel (o receptor/enzima/canal específico deste fármaco),
+2. cofactorLabel (íon, ATP, NADP+, Heme, AMPc ou cofator específico envolvido),
+3. reactantLabel & pathwayLabel (substrato e cascata intracelular reais deste fármaco),
+4. cellularFlow (${CELLULAR_FLOWS.join(' | ')}) coerente com onde ocorre a ação na célula ${targetCell},
+5. interactionMode (${INTERACTION_MODES.join(' | ')}) e moleculeShape (${MOLECULE_SHAPES.join(' | ')}),
+6. stageLabels (3 rótulos curtos e específicos para o fármaco) e cellStep1Entry/2/3.`;
+
+      const runGen = async (model: string, level: ThinkingLevel) => {
+        const resp = await ai.models.generateContent({
+          model,
+          contents,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: customSimulationSchema,
+            thinkingConfig: { thinkingLevel: level },
+          },
+        });
+        return resp.text || '';
+      };
+
+      let rawJson = '';
+      try {
+        rawJson = await runGen('gemini-4-hydrogen', ThinkingLevel.LOW);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : '';
+        if (msg.includes('401') || msg.includes('403') || msg.includes('api_key')) {
+          throw err;
+        }
+        rawJson = await runGen('gemini-3.1-flash-lite', ThinkingLevel.MINIMAL);
+      }
+
+      if (!rawJson.trim()) {
+        throw new Error('Resposta vazia ao sintetizar simulação molecular.');
+      }
+
+      const parsed = JSON.parse(rawJson.trim()) as Record<string, unknown>;
+      const slug =
+        drugName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '') || 'custom';
+
+      const simulation = normalizeCustomSimulation(parsed, slug, target, drugName, true);
+      const steps = [
+        String(parsed.cellStep1Entry || '').trim(),
+        String(parsed.cellStep2Reaction || '').trim(),
+        String(parsed.cellStep3Outcome || '').trim(),
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
+      res.json({ simulation, cellBiochemSteps: steps });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Falha ao gerar simulação molecular exclusiva.';
+      res.status(500).json({ error: message });
+    }
   });
 
   app.post('/api/drugs/synthesize', async (req, res) => {
@@ -388,23 +637,24 @@ async function startServer() {
         stage: 'STREAMING',
         bytesReceived: 0,
         sourceBadge: lookup.sourceBadge,
-        message: `Sintetizando ficha PK/PD via IA (${lookup.sourceBadge})...`,
+        message: `Sintetizando ficha PK/PD e simulação exclusiva via IA (${lookup.sourceBadge})...`,
       });
 
       const ai = getGeminiClient();
       const systemInstruction = `Você é o motor farmacológico estruturado do PharmaSim, especialista sênior em Farmacologia Clínica, Farmacocinética (PK), Farmacodinâmica (PD) e Bioquímica Hepática.
-Sempre integre os dados reais recuperados do DrugBank (https://go.drugbank.com) e PubChem quando fornecidos, classifique corretamente o órgão-alvo em primaryOrgan (${VIRTUAL_ORGANS.join(', ')}) e o layout celular exclusivo em targetCellType (${TARGET_CELL_TYPES.join(', ')}), e detalhe a cascata bioquímica intracelular em 3 etapas além das reações de Fase I e Fase II nos hepatócitos.
+Sempre integre os dados reais recuperados do DrugBank (https://go.drugbank.com) e PubChem quando fornecidos, classifique corretamente o órgão-alvo em primaryOrgan (${VIRTUAL_ORGANS.join(', ')}) e o layout celular exclusivo em targetCellType (${TARGET_CELL_TYPES.join(', ')}), e gere em exclusiveSimulation uma animação molecular ÚNICA moldada exclusivamente ao alvo, cofator, fluxo celular e etapas deste fármaco (nunca copiando animações de outros fármacos da classe).
 Responda exclusivamente no esquema JSON em português técnico preciso e conciso.`;
 
-      const contents = `Extraia e estruture a ficha farmacológica completa para o fármaco solicitado: "${query}".
+      const contents = `Extraia e estruture a ficha farmacológica completa e a simulação molecular exclusiva para o fármaco solicitado: "${query}".
 
 ${lookup.promptContext}
 
 REQUISITOS OBRIGATÓRIOS PARA PREENCHIMENTO DOS MODELOS DO SIMULADOR:
 1. Farmacocinética (PK): F%, Tmax (h), t1/2 (h), Vd (L/70kg), ligação proteica (%), via de depuração e via principal.
 2. Farmacodinâmica & Mecanismo de Ação: alvo molecular exato, equação química resumida e efeito celular.
-3. Preenchimento dos Layouts Celulares (30 tipos disponíveis): escolha o layout mais adequado em targetCellType e preencha cellStep1Entry (captação/ligação), cellStep2Reaction (reação bioquímica intracelular) e cellStep3Outcome (desfecho na organela) com verbos técnicos e reagentes específicos.
-4. Metabolismo Hepático nos Hepatócitos: vias e equações bioquímicas de Fase I e Fase II, papel em CYP450, metabólitos ativos/tóxicos e proporção renal vs biliar.`;
+3. Preenchimento dos Layouts Celulares (30 tipos disponíveis): escolha o layout mais adequado em targetCellType e preencha cellStep1Entry (captação/ligação), cellStep2Reaction (reação bioquímica intracelular) e cellStep3Outcome (desfecho na organela).
+4. Simulação Exclusiva (exclusiveSimulation): defina targetLabel, cofactorLabel, reactantLabel, pathwayLabel, cellularFlow, interactionMode, moleculeShape e stageLabels próprios deste fármaco.
+5. Metabolismo Hepático nos Hepatócitos: vias e equações bioquímicas de Fase I e Fase II, papel em CYP450, metabólitos ativos/tóxicos e proporção renal vs biliar.`;
 
       let jsonText = '';
       const runStream = async (model: string, level: ThinkingLevel) => {
@@ -469,12 +719,22 @@ REQUISITOS OBRIGATÓRIOS PARA PREENCHIMENTO DOS MODELOS DO SIMULADOR:
         return Number.isFinite(n) ? Math.max(min, n) : fallback;
       };
 
+      const molTarget = String(raw.molecularTarget || 'Alvo molecular específico');
+      const customSimulation = normalizeCustomSimulation(
+        raw.exclusiveSimulation as Record<string, unknown> | undefined,
+        slug,
+        molTarget,
+        rawName,
+        true
+      );
+
       const drug = {
         id: `ai_${slug}_${Date.now() % 100000}`,
         name: rawName,
         drugBankId: String(raw.drugBankId || '').trim() || lookup.drugBankId || 'DrugBank',
         isFeaturedDocDrug: false,
         isAiGenerated: true,
+        isManualCustom: false,
         therapeuticArea: THERAPEUTIC_AREAS.includes(String(raw.therapeuticArea))
           ? String(raw.therapeuticArea)
           : 'OUTROS_CLINICOS',
@@ -495,7 +755,7 @@ REQUISITOS OBRIGATÓRIOS PARA PREENCHIMENTO DOS MODELOS DO SIMULADOR:
         vdLiters: clampFloat(raw.vdLiters, 60.0, 1.0),
         proteinBindingPercent: clampInt(raw.proteinBindingPercent, 50, 0, 100),
         clearanceRoute: String(raw.clearanceRoute || 'Hepática + Renal'),
-        molecularTarget: String(raw.molecularTarget || 'Alvo molecular específico'),
+        molecularTarget: molTarget,
         mechanismOfAction: String(raw.mechanismOfAction || ''),
         chemicalReaction: String(raw.chemicalReaction || ''),
         cellularEffect: String(raw.cellularEffect || ''),
@@ -512,6 +772,7 @@ REQUISITOS OBRIGATÓRIOS PARA PREENCHIMENTO DOS MODELOS DO SIMULADOR:
         molecularFormula: String(raw.molecularFormula || '').trim() || lookup.molecularFormula,
         cellBiochemSteps: combinedSteps,
         drugBankSourceNote: lookup.sourceBadge,
+        customSimulation,
       };
 
       sendSse(res, 'complete', { drug });

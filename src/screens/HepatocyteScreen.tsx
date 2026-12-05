@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { BookOpen, Star } from 'lucide-react';
 import {
   HEPATOCYTE_ZONES,
   HepatocyteCanvas,
@@ -8,7 +9,7 @@ import { usePharma } from '../context/PharmaContext';
 import type { HepatocyteZoneId } from '../types/pharma';
 
 export const HepatocyteScreen: React.FC = () => {
-  const { selectedDrug, isDarkTheme } = usePharma();
+  const { selectedDrug, isDarkTheme, favoritesMap, toggleFavorite, openStudyDrawer } = usePharma();
   const [selectedZone, setSelectedZone] = useState<HepatocyteZoneId>('PHASE1');
   const [cypModulatorMode, setCypModulatorMode] = useState<CypModulatorMode>('NORMAL');
 
@@ -19,14 +20,40 @@ export const HepatocyteScreen: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-6xl space-y-3 px-4 py-3 pb-24 md:pb-6">
-      <div>
-        <h1 className="font-display text-lg font-bold text-amber-400 sm:text-xl">
-          Hepatócito Bioquímico — {selectedDrug.name}
-        </h1>
-        <p className="text-xs text-[var(--text-muted)]">
-          Toque nas estações metabólicas do diagrama para inspecionar reações bioquímicas de Fase I,
-          Fase II e excreção.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h1 className="font-display text-lg font-bold text-amber-500 sm:text-xl">
+            Hepatócito Bioquímico — {selectedDrug.name}
+          </h1>
+          <p className="text-xs text-[var(--text-muted)]">
+            Toque nas estações metabólicas do diagrama para inspecionar reações bioquímicas de Fase I,
+            Fase II e excreção.
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void toggleFavorite(selectedDrug)}
+            className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2.5 text-xs font-bold transition ${
+              favoritesMap[selectedDrug.id]
+                ? 'border-amber-400 bg-amber-500/20 text-amber-500'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+            }`}
+          >
+            <Star
+              className={`h-3.5 w-3.5 ${favoritesMap[selectedDrug.id] ? 'fill-current' : ''}`}
+            />
+            <span>{favoritesMap[selectedDrug.id] ? 'Favorito' : 'Favoritar'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openStudyDrawer('notes')}
+            className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-bold text-[var(--cyan-accent)]"
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>Notas</span>
+          </button>
+        </div>
       </div>
 
       {/* Modulator Simulator Chips */}

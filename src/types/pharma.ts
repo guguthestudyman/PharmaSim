@@ -358,12 +358,55 @@ export const VIRTUAL_ORGAN_MAP: Record<VirtualOrganId, VirtualOrganMeta> = Objec
   VIRTUAL_ORGANS.map((o) => [o.id, o])
 ) as Record<VirtualOrganId, VirtualOrganMeta>;
 
+export type CellularFlowType =
+  | 'EXTERIOR_TO_MEMBRANE'
+  | 'MEMBRANE_TO_CYTOSOL'
+  | 'CYTOSOL_TO_NUCLEUS'
+  | 'CYTOSOL_TO_MITOCHONDRIA'
+  | 'PATHOGEN_ENVELOPE_TO_CORE'
+  | 'VESICLE_EXOCYTOSIS'
+  | 'SYNAPTIC_CLEFT_MODULATION';
+
+export type InteractionModeType =
+  | 'INHIBITION'
+  | 'ACTIVATION'
+  | 'ALLOSTERIC_PAM'
+  | 'COVALENT_BLOCK'
+  | 'PORE_LYSIS'
+  | 'GENE_SILENCING';
+
+export type MoleculeShapeType =
+  | 'HEX_SMALL'
+  | 'ANTIBODY_Y'
+  | 'PEPTIDE_CHAIN'
+  | 'ION_COMPLEX'
+  | 'PRODRUG_RING';
+
+export interface CustomMolecularSimulation {
+  archetype: string;
+  title: string;
+  targetLabel: string;
+  cofactorLabel: string;
+  reactantLabel: string;
+  pathwayLabel: string;
+  outcomeBanner: string;
+  stageLabels: string[];
+  accentColor: string;
+  secondaryColor: string;
+  cellularFlow: CellularFlowType;
+  interactionMode: InteractionModeType;
+  moleculeShape: MoleculeShapeType;
+  generatedByAi: boolean;
+  generatedAtMillis: number;
+}
+
 export interface DrugEntity {
   id: string;
   name: string;
   drugBankId: string;
   isFeaturedDocDrug: boolean;
   isAiGenerated: boolean;
+  isManualCustom?: boolean;
   therapeuticArea: TherapeuticAreaId | string;
   antimicrobialSubtype: AntimicrobialSubtypeId | string;
   drugClass: string;
@@ -393,6 +436,48 @@ export interface DrugEntity {
   molecularFormula: string;
   cellBiochemSteps: string;
   drugBankSourceNote: string;
+  customSimulation?: CustomMolecularSimulation;
+}
+
+export type StudyRole = 'ESTUDANTE' | 'RESIDENTE' | 'CLINICO' | 'DOCENTE';
+export type StudyMasteryStatus = 'REVISAR' | 'EM_ESTUDO' | 'DOMINADO';
+
+export interface UserProfileData {
+  ownerId: string;
+  displayName: string;
+  studyRole: StudyRole;
+  preferredTheme: 'dark' | 'light';
+  completedCaseIds: string[];
+}
+
+export interface DrugFavoriteItem {
+  ownerId: string;
+  drugId: string;
+  drugName: string;
+  therapeuticArea: string;
+}
+
+export interface DrugNoteItem {
+  ownerId: string;
+  drugId: string;
+  drugName: string;
+  content: string;
+  clinicalPearls: string;
+  studyMastery: StudyMasteryStatus;
+}
+
+export interface SavedSimulationItem {
+  ownerId: string;
+  simId: string;
+  title: string;
+  drugId: string;
+  drugName: string;
+  organId: VirtualOrganId;
+  doseFactor: number;
+  multiDose: boolean;
+  intervalHours: number;
+  coadministeredDrugId: string;
+  clinicalNote: string;
 }
 
 export function resolveArea(drug: DrugEntity): TherapeuticAreaMeta {
@@ -437,3 +522,4 @@ export type AiAddUiState =
   | { status: 'STREAMING_AI'; query: string; bytesReceived: number; sourceBadge: string }
   | { status: 'SUCCESS'; drug: DrugEntity }
   | { status: 'ERROR'; message: string };
+
