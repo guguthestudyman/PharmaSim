@@ -480,6 +480,33 @@ export interface SavedSimulationItem {
   clinicalNote: string;
 }
 
+export type StudyQuizDifficulty = 'GRADUACAO' | 'RESIDENCIA' | 'AVANCADO';
+export type StudyQuizContextMode = 'SELECTED_DRUG' | 'FAVORITES' | 'TO_REVIEW' | 'NONE';
+
+export interface AiStudyQuestion {
+  id: string;
+  specialty: string;
+  difficultyLabel: string;
+  relatedDrugName: string;
+  vignette: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  rationale: string;
+  clinicalPearl: string;
+}
+
+export interface AiStudyDeck {
+  id: string;
+  deckTitle: string;
+  studyFocusSummary: string;
+  demandPrompt: string;
+  difficulty: StudyQuizDifficulty;
+  createdAtMillis: number;
+  questions: AiStudyQuestion[];
+  answersByQuestionId: Record<string, number>;
+}
+
 export function resolveArea(drug: DrugEntity): TherapeuticAreaMeta {
   return THERAPEUTIC_AREA_MAP[drug.therapeuticArea as TherapeuticAreaId] ?? THERAPEUTIC_AREA_MAP.OUTROS_CLINICOS;
 }

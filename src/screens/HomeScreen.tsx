@@ -1,7 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Accessibility,
-  BookOpen,
   ClipboardCheck,
   FlaskConical,
   Home as HomeIcon,
@@ -53,6 +52,7 @@ export const HomeScreen: React.FC = () => {
     favoritesCount,
     notesCount,
     completedCaseIds,
+    aiStudyDecks,
     showToast,
   } = usePharma();
 
@@ -186,14 +186,16 @@ export const HomeScreen: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => openStudyDrawer('notes')}
-          className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition hover:border-amber-400"
+          onClick={() => openStudyDrawer('quiz')}
+          className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition hover:border-purple-400"
         >
-          <Star className="h-4 w-4 shrink-0 text-amber-500" />
+          <Sparkles className="h-4 w-4 shrink-0 text-purple-400" />
           <div className="min-w-0">
-            <p className="truncate text-xs font-bold text-[var(--text-primary)]">Favoritos</p>
+            <p className="truncate text-xs font-bold text-[var(--text-primary)]">Questões IA</p>
             <p className="font-mono-code text-[11px] tabular-nums text-[var(--text-muted)]">
-              {favoritesCount} salvos
+              {aiStudyDecks.length > 0
+                ? `${aiStudyDecks.length} ${aiStudyDecks.length === 1 ? 'bloco' : 'blocos'} IA`
+                : 'Sob demanda'}
             </p>
           </div>
         </button>
@@ -201,13 +203,13 @@ export const HomeScreen: React.FC = () => {
         <button
           type="button"
           onClick={() => openStudyDrawer('notes')}
-          className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition hover:border-[var(--cyan-accent)]"
+          className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition hover:border-amber-400"
         >
-          <BookOpen className="h-4 w-4 shrink-0 text-[var(--cyan-accent)]" />
+          <Star className="h-4 w-4 shrink-0 text-amber-500" />
           <div className="min-w-0">
-            <p className="truncate text-xs font-bold text-[var(--text-primary)]">Notas Clínicas</p>
+            <p className="truncate text-xs font-bold text-[var(--text-primary)]">Fav. & Notas</p>
             <p className="font-mono-code text-[11px] tabular-nums text-[var(--text-muted)]">
-              {notesCount} anotações
+              {favoritesCount} fav · {notesCount} notas
             </p>
           </div>
         </button>

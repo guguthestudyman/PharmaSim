@@ -29,6 +29,7 @@ import {
   resolveOrgan,
   resolveSubtype,
   type AiAddUiState,
+  type AiStudyDeck,
   type AntimicrobialSubtypeId,
   type CustomMolecularSimulation,
   type DrugEntity,
@@ -37,6 +38,8 @@ import {
   type MainDestinationId,
   type SavedSimulationItem,
   type StudyMasteryStatus,
+  type StudyQuizContextMode,
+  type StudyQuizDifficulty,
   type TargetCellTypeId,
   type TherapeuticAreaId,
   type UserProfileData,
@@ -48,9 +51,10 @@ const FAVORITES_STORAGE_KEY = 'pharmasim_favorites_v1';
 const NOTES_STORAGE_KEY = 'pharmasim_notes_v1';
 const SIMULATIONS_STORAGE_KEY = 'pharmasim_sims_v1';
 const COMPLETED_CASES_KEY = 'pharmasim_cases_v1';
+const AI_QUIZZES_STORAGE_KEY = 'pharmasim_ai_quizzes_v1';
 const THEME_STORAGE_KEY = 'pharmasim_theme_v1';
 
-export type StudyDrawerTab = 'notes' | 'cases' | 'simulations';
+export type StudyDrawerTab = 'notes' | 'cases' | 'quiz' | 'simulations';
 
 export interface ManualDrugInput {
   name: string;
@@ -124,6 +128,10 @@ interface PharmaContextValue {
   notesCount: number;
   savedSimulationsCount: number;
   generatingSimulationId: string | null;
+  aiStudyDecks: AiStudyDeck[];
+  activeQuizDeckId: string | null;
+  isGeneratingQuiz: boolean;
+  quizGenerationError: string | null;
   // Actions
   selectDrug: (drug: DrugEntity) => void;
   selectOrgan: (organ: VirtualOrganId) => void;
@@ -167,6 +175,15 @@ interface PharmaContextValue {
   loadSavedSimulation: (sim: SavedSimulationItem) => void;
   deleteSavedSimulation: (simId: string) => Promise<void>;
   markCaseCompleted: (caseId: string) => Promise<void>;
+  setActiveQuizDeckId: (deckId: string | null) => void;
+  generateStudyQuiz: (params: {
+    demand: string;
+    questionCount: number;
+    difficulty: StudyQuizDifficulty;
+    contextMode: StudyQuizContextMode;
+  }) => Promise<AiStudyDeck | null>;
+  answerAiQuestion: (deckId: string, questionId: string, selectedOptionIndex: number) => void;
+  deleteAiStudyDeck: (deckId: string) => void;
   showToast: (msg: string) => void;
 }
 
@@ -208,6 +225,15 @@ export const PharmaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [completedCaseIds, setCompletedCaseIds] = useState<string[]>(() =>
     loadJsonStorage<string[]>(COMPLETED_CASES_KEY, [])
   );
+  const [aiStudyDecks, setAiStudyDecks] = useState<AiStudyDeck[]>(() =>
+    loadJsonStorage<AiStudyDeck[]>(AI_QUIZZES_STORAGE_KEY, [])
+  );
+  const [activeQuizDeckId, setActiveQuizDeckId] = useState<string | null>(() => {
+    const initial = loadJsonStorage<AiStudyDeck[]>(AI_QUIZZES_STORAGE_KEY, []);
+    return initial[0]?.id ?? null;
+  });
+  const [isGeneratingQuiz, setIsGeneratingQuiz] = useState<boolean>(false);
+  const [quizGenerationError, setQuizGenerationError] = useState<string | null>(null);
 
   const [selectedDrugId, setSelectedDrugId] = useState<string>('pretomanid');
   const [selectedOrgan, setSelectedOrgan] = useState<VirtualOrganId>('PULMAO');
@@ -300,6 +326,14 @@ export const PharmaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // ignore
     }
   }, [completedCaseIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(AI_QUIZZES_STORAGE_KEY, JSON.stringify(aiStudyDecks));
+    } catch {
+      // ignore
+    }
+  }, [aiStudyDecks]);
 
   // Firebase Auth listener + cloud hydration
   useEffect(() => {
@@ -930,6 +964,122 @@ export const PharmaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [authUser, completedCaseIds]
   );
 
+  const generateStudyQuiz = useCallback(
+    async ({
+      demand,
+      questionCount,
+      difficulty,
+      contextMode,
+    }: {
+      demand: string;
+      questionCount: number;
+      difficulty: StudyQuizDifficulty;
+      contextMode: StudyQuizContextMode;
+    }): Promise<AiStudyDeck | null> => {
+      setIsGeneratingQuiz(true);
+      setQuizGenerationError(null);
+
+      try {
+        let contextSourceDrugs: DrugEntity[] = [];
+        if (contextMode === 'SELECTED_DRUG' && selectedDrug) {
+          contextSourceDrugs = [selectedDrug];
+        } else if (contextMode === 'FAVORITES') {
+          contextSourceDrugs = allDrugs.filter((d) => Boolean(favoritesMap[d.id])).slice(0, 6);
+        } else if (contextMode === 'TO_REVIEW') {
+          const toReview = allDrugs.filter(
+            (d) =>
+              notesMap[d.id]?.studyMastery === 'REVISAR' ||
+              notesMap[d.id]?.studyMastery === 'EM_ESTUDO'
+          );
+          contextSourceDrugs = (toReview.length > 0 ? toReview : allDrugs.filter((d) => Boolean(notesMap[d.id]))).slice(0, 6);
+        }
+
+        const contextDrugs = contextSourceDrugs.map((d) => ({
+          id: d.id,
+          name: d.name,
+          drugClass: d.drugClass,
+          molecularTarget: d.molecularTarget,
+          cypRole: d.cypRole,
+          halfLifeHours: d.halfLifeHours,
+          interactionsAndToxicity: d.interactionsAndToxicity,
+          noteContent: notesMap[d.id]?.content || '',
+          clinicalPearls: notesMap[d.id]?.clinicalPearls || '',
+        }));
+
+        const res = await fetch('/api/study/generate-questions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            demand: demand.trim(),
+            questionCount,
+            difficulty,
+            contextDrugs,
+          }),
+        });
+
+        const data = (await res.json()) as {
+          deck?: Omit<AiStudyDeck, 'answersByQuestionId'>;
+          error?: string;
+        };
+
+        if (!res.ok || !data.deck) {
+          throw new Error(data.error || `Erro HTTP ${res.status} ao gerar questões.`);
+        }
+
+        const newDeck: AiStudyDeck = {
+          ...data.deck,
+          answersByQuestionId: {},
+        };
+
+        setAiStudyDecks((prev) => [newDeck, ...prev].slice(0, 15));
+        setActiveQuizDeckId(newDeck.id);
+        showToast(`${newDeck.questions.length} questões geradas para sua demanda!`);
+        return newDeck;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Falha ao gerar perguntas de estudo com IA. Tente novamente.';
+        setQuizGenerationError(msg);
+        return null;
+      } finally {
+        setIsGeneratingQuiz(false);
+      }
+    },
+    [allDrugs, favoritesMap, notesMap, selectedDrug, showToast]
+  );
+
+  const answerAiQuestion = useCallback(
+    (deckId: string, questionId: string, selectedOptionIndex: number) => {
+      setAiStudyDecks((prev) =>
+        prev.map((deck) => {
+          if (deck.id !== deckId) return deck;
+          return {
+            ...deck,
+            answersByQuestionId: {
+              ...deck.answersByQuestionId,
+              [questionId]: selectedOptionIndex,
+            },
+          };
+        })
+      );
+    },
+    []
+  );
+
+  const deleteAiStudyDeck = useCallback(
+    (deckId: string) => {
+      setAiStudyDecks((prev) => {
+        const next = prev.filter((d) => d.id !== deckId);
+        if (activeQuizDeckId === deckId) {
+          setActiveQuizDeckId(next[0]?.id ?? null);
+        }
+        return next;
+      });
+    },
+    [activeQuizDeckId]
+  );
+
   const customDrugsCount = customDrugs.length;
   const favoritesCount = Object.keys(favoritesMap).length;
   const notesCount = Object.keys(notesMap).length;
@@ -972,6 +1122,10 @@ export const PharmaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     notesCount,
     savedSimulationsCount,
     generatingSimulationId,
+    aiStudyDecks,
+    activeQuizDeckId,
+    isGeneratingQuiz,
+    quizGenerationError,
     selectDrug,
     selectOrgan: setSelectedOrgan,
     selectCellType: setSelectedCellType,
@@ -1003,6 +1157,10 @@ export const PharmaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     loadSavedSimulation,
     deleteSavedSimulation,
     markCaseCompleted,
+    setActiveQuizDeckId,
+    generateStudyQuiz,
+    answerAiQuestion,
+    deleteAiStudyDeck,
     showToast,
   };
 

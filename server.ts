@@ -364,6 +364,78 @@ const customSimulationSchema = {
   ],
 };
 
+const studyQuizResponseSchema = {
+  type: Type.OBJECT,
+  properties: {
+    deckTitle: {
+      type: Type.STRING,
+      description: 'Título curto e objetivo do bloco de estudo em português (máx 80 caracteres)',
+    },
+    studyFocusSummary: {
+      type: Type.STRING,
+      description: 'Resumo em 1 frase explicando como o bloco atende exatamente à demanda do usuário',
+    },
+    questions: {
+      type: Type.ARRAY,
+      description: 'Lista de questões clínicas e farmacológicas inéditas em português',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          specialty: {
+            type: Type.STRING,
+            description: 'Área clínica ou farmacológica (ex: Infectologia, Cardiologia, PK/PD, Toxicologia)',
+          },
+          difficultyLabel: {
+            type: Type.STRING,
+            description: 'Graduação, Residência ou Avançado',
+          },
+          relatedDrugName: {
+            type: Type.STRING,
+            description: 'Nome do principal fármaco abordado na questão em português',
+          },
+          vignette: {
+            type: Type.STRING,
+            description: 'Vinheta clínica realista ou cenário farmacocinético/bioquímico (2 a 4 linhas)',
+          },
+          question: {
+            type: Type.STRING,
+            description: 'Pergunta principal clara e objetiva',
+          },
+          options: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: 'Exatamente 4 alternativas plausíveis sem prefixo A/B/C/D',
+          },
+          correctIndex: {
+            type: Type.INTEGER,
+            description: 'Índice da alternativa correta (0 a 3)',
+          },
+          rationale: {
+            type: Type.STRING,
+            description: 'Comentário farmacológico completo explicando a resposta correta e por que as distratoras falham',
+          },
+          clinicalPearl: {
+            type: Type.STRING,
+            description: 'Pérola clínica curta de alta retenção para prova ou prática médica',
+          },
+        },
+        required: [
+          'specialty',
+          'difficultyLabel',
+          'relatedDrugName',
+          'vignette',
+          'question',
+          'options',
+          'correctIndex',
+          'rationale',
+          'clinicalPearl',
+        ],
+      },
+    },
+  },
+  required: ['deckTitle', 'studyFocusSummary', 'questions'],
+};
+
 const drugResponseSchema = {
   type: Type.OBJECT,
   properties: {
@@ -782,6 +854,191 @@ REQUISITOS OBRIGATÓRIOS PARA PREENCHIMENTO DOS MODELOS DO SIMULADOR:
       sendSse(res, 'error', { error: message });
     } finally {
       res.end();
+    }
+  });
+
+  app.post('/api/study/generate-questions', async (req, res) => {
+    const rawDemand = typeof req.body?.demand === 'string' ? req.body.demand.trim() : '';
+    const requestedCount = Number(req.body?.questionCount);
+    const questionCount = Number.isFinite(requestedCount)
+      ? Math.min(8, Math.max(2, Math.round(requestedCount)))
+      : 4;
+    const difficultyRaw = String(req.body?.difficulty || 'RESIDENCIA').toUpperCase();
+    const difficultyMap: Record<string, string> = {
+      GRADUACAO: 'Graduação em Saúde (foco em mecanismo molecular, receptores e PK básica)',
+      RESIDENCIA: 'Residência Médica / Multiprofissional (casos clínicos, conduta, ajustes e pegadinhas)',
+      AVANCADO: 'Especialista / Alta Complexidade (interações CYP450, PK/PD avançada e toxicologia)',
+    };
+    const difficultyLabel = difficultyMap[difficultyRaw] || difficultyMap.RESIDENCIA;
+
+    const rawContextDrugs = Array.isArray(req.body?.contextDrugs)
+      ? (req.body.contextDrugs as Array<Record<string, unknown>>).slice(0, 8)
+      : [];
+
+    if (rawDemand.length < 3 && rawContextDrugs.length === 0) {
+      res.status(400).json({
+        error:
+          'Descreva sua demanda de estudo (tema, prova, fármaco ou dúvida) ou selecione fármacos de contexto.',
+      });
+      return;
+    }
+
+    try {
+      const ai = getGeminiClient();
+
+      const drugContextLines = rawContextDrugs
+        .map((d, idx) => {
+          const parts = [
+            `${idx + 1}. ${String(d.name || 'Fármaco')}`,
+            d.drugClass ? `Classe: ${String(d.drugClass)}` : '',
+            d.molecularTarget ? `Alvo: ${String(d.molecularTarget)}` : '',
+            d.cypRole ? `CYP/Transporte: ${String(d.cypRole)}` : '',
+            d.halfLifeHours ? `t1/2: ${String(d.halfLifeHours)}h` : '',
+            d.interactionsAndToxicity ? `Interações/Tox: ${String(d.interactionsAndToxicity).slice(0, 180)}` : '',
+            d.clinicalPearls ? `Pérola do usuário: ${String(d.clinicalPearls).slice(0, 140)}` : '',
+            d.noteContent ? `Nota do usuário: ${String(d.noteContent).slice(0, 180)}` : '',
+          ].filter(Boolean);
+          return parts.join(' | ');
+        })
+        .join('\n');
+
+      const systemInstruction = `Você é um preceptor sênior e professor de Farmacologia Clínica do simulador PharmaSim.
+Gere questões inéditas de estudo em português brasileiro rigorosamente alinhadas às demandas específicas informadas pelo usuário.
+Regras pedagógicas obrigatórias:
+- Produza exatamente ${questionCount} questões de múltipla escolha com 4 alternativas (sem colocar "A)", "B)", etc. no texto das opções).
+- Varie o índice correto (correctIndex entre 0 e 3) ao longo do bloco, mantendo distratoras clinicamente plausíveis e bem fundamentadas.
+- Evite perguntas triviais de decoreba pura quando o usuário pedir raciocínio clínico; conecte farmacocinética (F%, Tmax, t1/2, Vd, ajuste renal/hepático), mecanismo molecular e interações CYP450/PD.
+- Se houver notas pessoais ou pérolas do usuário no contexto, explore esses pontos para reforçar a retenção ativa.
+- Responda estritamente no formato JSON do esquema.`;
+
+      const contents = `DEMANDA DO USUÁRIO:
+${rawDemand || 'Gerar questões de revisão ativa sobre os fármacos selecionados no contexto.'}
+
+NÍVEL ALVO: ${difficultyLabel}
+QUANTIDADE EXATA DE QUESTÕES: ${questionCount}
+
+${
+  drugContextLines
+    ? `FÁRMACOS E ANOTAÇÕES DE CONTEXTO DO USUÁRIO NO PHARMASIM:\n${drugContextLines}`
+    : 'FÁRMACOS DE CONTEXTO: Escolha os fármacos clinicamente mais representativos para atender à demanda do usuário.'
+}`;
+
+      const runQuizGen = async (model: string, level: ThinkingLevel) => {
+        const resp = await ai.models.generateContent({
+          model,
+          contents,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: studyQuizResponseSchema,
+            thinkingConfig: { thinkingLevel: level },
+          },
+        });
+        return resp.text || '';
+      };
+
+      let rawJson = '';
+      try {
+        rawJson = await runQuizGen('gemini-4-hydrogen', ThinkingLevel.LOW);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : '';
+        if (
+          msg.includes('401') ||
+          msg.includes('403') ||
+          msg.includes('api_key') ||
+          msg.includes('permission_denied')
+        ) {
+          throw err;
+        }
+        rawJson = await runQuizGen('gemini-3.1-flash-lite', ThinkingLevel.MINIMAL);
+      }
+
+      const cleanedJson = rawJson
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      if (!cleanedJson) {
+        throw new Error('O modelo Gemini retornou uma resposta vazia ao gerar as questões.');
+      }
+
+      const parsed = JSON.parse(cleanedJson) as {
+        deckTitle?: unknown;
+        studyFocusSummary?: unknown;
+        questions?: Array<Record<string, unknown>>;
+      };
+
+      const rawQuestions = Array.isArray(parsed.questions) ? parsed.questions : [];
+      if (rawQuestions.length === 0) {
+        throw new Error('Nenhuma questão estruturada foi retornada pelo modelo.');
+      }
+
+      const cleanOptionPrefix = (opt: unknown) =>
+        String(opt || '')
+          .trim()
+          .replace(/^[A-Da-d]\s*[).:-]\s+/, '');
+
+      const normalizedQuestions = rawQuestions.slice(0, 8).map((q, idx) => {
+        const opts = Array.isArray(q.options)
+          ? q.options.map(cleanOptionPrefix).filter(Boolean).slice(0, 4)
+          : [];
+        while (opts.length < 4) {
+          opts.push(`Alternativa ${opts.length + 1}`);
+        }
+        const rawIdx = Math.round(Number(q.correctIndex));
+        const correctIndex = Number.isFinite(rawIdx) ? Math.min(3, Math.max(0, rawIdx)) : 0;
+
+        return {
+          id: `aiq_${Date.now()}_${idx}`,
+          specialty: String(q.specialty || 'Farmacologia Clínica').slice(0, 80),
+          difficultyLabel: String(q.difficultyLabel || difficultyRaw).slice(0, 40),
+          relatedDrugName: String(q.relatedDrugName || '').slice(0, 80),
+          vignette: String(q.vignette || '').trim(),
+          question: String(q.question || 'Analise a conduta farmacológica mais adequada:').trim(),
+          options: opts,
+          correctIndex,
+          rationale: String(q.rationale || '').trim(),
+          clinicalPearl: String(q.clinicalPearl || '').trim(),
+        };
+      });
+
+      res.json({
+        deck: {
+          id: `deck_${Date.now()}`,
+          deckTitle: String(parsed.deckTitle || 'Simulado Personalizado IA').slice(0, 120),
+          studyFocusSummary: String(
+            parsed.studyFocusSummary || rawDemand || 'Questões geradas sob demanda.'
+          ).slice(0, 240),
+          demandPrompt: rawDemand,
+          difficulty: difficultyRaw,
+          createdAtMillis: Date.now(),
+          questions: normalizedQuestions,
+        },
+      });
+    } catch (err) {
+      const rawMessage =
+        err instanceof Error ? err.message : 'Falha ao gerar questões de estudo com IA.';
+      const lower = rawMessage.toLowerCase();
+      if (
+        lower.includes('api_key') ||
+        lower.includes('permission_denied') ||
+        lower.includes('401') ||
+        lower.includes('403')
+      ) {
+        res.status(401).json({
+          error:
+            'Chave Gemini API ausente ou inválida. Verifique a variável GEMINI_API_KEY em Settings > Secrets.',
+        });
+        return;
+      }
+      if (lower.includes('resource_exhausted') || lower.includes('429')) {
+        res.status(429).json({
+          error: 'Limite temporário de requisições da Gemini API atingido. Tente novamente em instantes.',
+        });
+        return;
+      }
+      res.status(500).json({ error: rawMessage });
     }
   });
 

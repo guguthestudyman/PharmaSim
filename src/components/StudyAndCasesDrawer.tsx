@@ -1,17 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertCircle,
   BookOpen,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
+  Loader2,
   PlayCircle,
   Save,
+  Sparkles,
   Star,
   Trash2,
   X,
 } from 'lucide-react';
 import { usePharma } from '../context/PharmaContext';
-import type { StudyMasteryStatus } from '../types/pharma';
+import type {
+  StudyMasteryStatus,
+  StudyQuizContextMode,
+  StudyQuizDifficulty,
+} from '../types/pharma';
 
 interface ClinicalCaseSpec {
   id: string;
@@ -148,6 +157,29 @@ const MASTERY_LABELS: { id: StudyMasteryStatus; label: string; colorClass: strin
   { id: 'DOMINADO', label: 'Dominado ✓', colorClass: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500' },
 ];
 
+const QUICK_DEMAND_PRESETS: { label: string; prompt: string }[] = [
+  {
+    label: 'Interações CYP450',
+    prompt: 'Indutores e inibidores de CYP3A4/CYP2C9 com impacto clínico e ajuste de dose',
+  },
+  {
+    label: 'PK & Ajuste Renal',
+    prompt: 'Farmacocinética aplicada: volume de distribuição, meia-vida, estado de equilíbrio e ajuste na DRC',
+  },
+  {
+    label: 'Mecanismos Moleculares',
+    prompt: 'Alvos moleculares exatos, receptores, segundos mensageiros e diferenciais farmacodinâmicos',
+  },
+  {
+    label: 'Toxicologia & Antídotos',
+    prompt: 'Intoxicações agudas na emergência, toxicidades dose-dependentes e antídotos específicos',
+  },
+  {
+    label: 'Residência Médica',
+    prompt: 'Casos clínicos integrados com conduta terapêutica de primeira linha e pegadinhas clássicas',
+  },
+];
+
 export const StudyAndCasesDrawer: React.FC = () => {
   const {
     showStudyDrawer,
@@ -158,6 +190,7 @@ export const StudyAndCasesDrawer: React.FC = () => {
     allDrugs,
     selectDrug,
     setActiveTab,
+    openAiDialogAndSynthesize,
     favoritesMap,
     toggleFavorite,
     notesMap,
@@ -167,6 +200,14 @@ export const StudyAndCasesDrawer: React.FC = () => {
     deleteSavedSimulation,
     completedCaseIds,
     markCaseCompleted,
+    aiStudyDecks,
+    activeQuizDeckId,
+    setActiveQuizDeckId,
+    isGeneratingQuiz,
+    quizGenerationError,
+    generateStudyQuiz,
+    answerAiQuestion,
+    deleteAiStudyDeck,
     authUser,
     openAuthModal,
   } = usePharma();
@@ -178,6 +219,13 @@ export const StudyAndCasesDrawer: React.FC = () => {
 
   const [activeCaseIdx, setActiveCaseIdx] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
+
+  // AI Study Generator State
+  const [demandText, setDemandText] = useState('');
+  const [questionCount, setQuestionCount] = useState<number>(4);
+  const [difficulty, setDifficulty] = useState<StudyQuizDifficulty>('RESIDENCIA');
+  const [contextMode, setContextMode] = useState<StudyQuizContextMode>('SELECTED_DRUG');
+  const [activeAiQuestionIdx, setActiveAiQuestionIdx] = useState<number>(0);
 
   useEffect(() => {
     if (!selectedDrug) return;
@@ -197,12 +245,66 @@ export const StudyAndCasesDrawer: React.FC = () => {
     [allDrugs, notesMap]
   );
 
+  const activeDeck = useMemo(
+    () => aiStudyDecks.find((d) => d.id === activeQuizDeckId) ?? aiStudyDecks[0] ?? null,
+    [aiStudyDecks, activeQuizDeckId]
+  );
+
+  useEffect(() => {
+    setActiveAiQuestionIdx(0);
+  }, [activeDeck?.id]);
+
   if (!showStudyDrawer) return null;
 
   const activeCase = CLINICAL_CASES[activeCaseIdx] ?? CLINICAL_CASES[0];
   const chosenOpt = selectedAnswers[activeCase.id];
   const isAnswered = chosenOpt !== undefined;
   const isCorrect = chosenOpt === activeCase.correctIndex;
+
+  const activeAiQuestion = activeDeck
+    ? (activeDeck.questions[activeAiQuestionIdx] ?? activeDeck.questions[0] ?? null)
+    : null;
+  const aiChosenOpt =
+    activeDeck && activeAiQuestion
+      ? activeDeck.answersByQuestionId[activeAiQuestion.id]
+      : undefined;
+  const isAiAnswered = aiChosenOpt !== undefined;
+  const isAiCorrect = activeAiQuestion ? aiChosenOpt === activeAiQuestion.correctIndex : false;
+
+  const deckStats = activeDeck
+    ? activeDeck.questions.reduce(
+        (acc, q) => {
+          const picked = activeDeck.answersByQuestionId[q.id];
+          if (picked !== undefined) {
+            acc.answered += 1;
+            if (picked === q.correctIndex) acc.correct += 1;
+          }
+          return acc;
+        },
+        { answered: 0, correct: 0 }
+      )
+    : { answered: 0, correct: 0 };
+
+  const matchedCatalogDrug = activeAiQuestion?.relatedDrugName
+    ? allDrugs.find((d) => {
+        const target = activeAiQuestion.relatedDrugName.toLowerCase().trim();
+        const dName = d.name.toLowerCase();
+        return dName === target || dName.includes(target) || target.includes(dName);
+      })
+    : undefined;
+
+  const handleGenerateQuestions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const deck = await generateStudyQuiz({
+      demand: demandText,
+      questionCount,
+      difficulty,
+      contextMode,
+    });
+    if (deck) {
+      setActiveAiQuestionIdx(0);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs">
@@ -244,44 +346,56 @@ export const StudyAndCasesDrawer: React.FC = () => {
         </div>
 
         {/* Tab Bar */}
-        <div className="grid grid-cols-3 gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-void)] p-1.5">
+        <div className="grid grid-cols-4 gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-void)] p-1.5">
           <button
             type="button"
             onClick={() => openStudyDrawer('notes')}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition ${
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-bold transition ${
               studyDrawerTab === 'notes'
                 ? 'bg-[var(--bg-surface)] text-[var(--cyan-accent)] shadow-sm'
                 : 'text-[var(--text-muted)]'
             }`}
           >
-            <Star className="h-3.5 w-3.5" />
-            <span>Notas & Fav. ({favoriteDrugs.length})</span>
+            <Star className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Notas ({favoriteDrugs.length})</span>
           </button>
           <button
             type="button"
             onClick={() => openStudyDrawer('cases')}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition ${
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-bold transition ${
               studyDrawerTab === 'cases'
                 ? 'bg-[var(--bg-surface)] text-emerald-500 shadow-sm'
                 : 'text-[var(--text-muted)]'
             }`}
           >
-            <ClipboardCheck className="h-3.5 w-3.5" />
-            <span>
+            <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
               Casos ({completedCaseIds.length}/{CLINICAL_CASES.length})
             </span>
           </button>
           <button
             type="button"
+            onClick={() => openStudyDrawer('quiz')}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-bold transition ${
+              studyDrawerTab === 'quiz'
+                ? 'bg-[var(--bg-surface)] text-purple-400 shadow-sm'
+                : 'text-[var(--text-muted)]'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Questões IA</span>
+          </button>
+          <button
+            type="button"
             onClick={() => openStudyDrawer('simulations')}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition ${
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-bold transition ${
               studyDrawerTab === 'simulations'
                 ? 'bg-[var(--bg-surface)] text-amber-500 shadow-sm'
                 : 'text-[var(--text-muted)]'
             }`}
           >
-            <Activity className="h-3.5 w-3.5" />
-            <span>Simulações ({savedSimulations.length})</span>
+            <Activity className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Simul. ({savedSimulations.length})</span>
           </button>
         </div>
 
@@ -570,6 +684,456 @@ export const StudyAndCasesDrawer: React.FC = () => {
                   <span>Simular Fármaco do Caso em Células Alvo</span>
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => openStudyDrawer('quiz')}
+                className="flex w-full items-center justify-between rounded-xl border border-purple-500/35 bg-purple-500/10 px-3.5 py-2.5 text-left transition hover:border-purple-400"
+              >
+                <div>
+                  <p className="font-bold text-purple-400">Gerar Questões com IA Sob Demanda</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Crie questões inéditas sobre sua prova, dúvida, favoritos ou fármaco atual.
+                  </p>
+                </div>
+                <Sparkles className="h-4 w-4 shrink-0 text-purple-400" />
+              </button>
+            </div>
+          )}
+
+          {studyDrawerTab === 'quiz' && (
+            <div className="space-y-4">
+              {/* Demand Composer Form */}
+              <form
+                onSubmit={(e) => void handleGenerateQuestions(e)}
+                className="space-y-3 rounded-2xl border border-purple-500/35 bg-[var(--bg-surface-2)] p-4"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-purple-400">
+                      Estudo Dirigido com Gemini AI
+                    </span>
+                    <h3 className="font-display text-sm font-bold text-[var(--text-primary)]">
+                      Gerar Perguntas com Base na Sua Demanda
+                    </h3>
+                  </div>
+                  <Sparkles className="h-4 w-4 shrink-0 text-purple-400" />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold text-[var(--text-muted)]">
+                    O que você quer treinar ou revisar agora?
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={demandText}
+                    onChange={(e) => setDemandText(e.target.value)}
+                    placeholder="Ex: Preciso treinar interações CYP3A4 com rifampicina e anticoagulantes na UTI, ou diferenciais de beta-lactâmicos..."
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-void)] p-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/70 focus:border-purple-400 focus:outline-none"
+                  />
+                </div>
+
+                {/* Quick Demand Presets */}
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_DEMAND_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setDemandText(preset.prompt)}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-void)] px-2 py-1 text-[10px] font-semibold text-[var(--text-muted)] transition hover:border-purple-400 hover:text-purple-400"
+                    >
+                      + {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* User Context Binding */}
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-[var(--text-muted)]">
+                    Vincular contexto da sua conta / simulador:
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setContextMode('SELECTED_DRUG')}
+                      className={`truncate rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold transition ${
+                        contextMode === 'SELECTED_DRUG'
+                          ? 'border-[var(--cyan-accent)] bg-cyan-500/15 text-[var(--cyan-accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-void)] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      Ativo: {selectedDrug?.name || 'Nenhum'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={favoriteDrugs.length === 0}
+                      onClick={() => setContextMode('FAVORITES')}
+                      className={`truncate rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold transition disabled:opacity-45 ${
+                        contextMode === 'FAVORITES'
+                          ? 'border-amber-400 bg-amber-500/15 text-amber-400'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-void)] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      Favoritos ({favoriteDrugs.length})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={notedDrugs.length === 0}
+                      onClick={() => setContextMode('TO_REVIEW')}
+                      className={`truncate rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold transition disabled:opacity-45 ${
+                        contextMode === 'TO_REVIEW'
+                          ? 'border-emerald-400 bg-emerald-500/15 text-emerald-400'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-void)] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      Minhas Notas ({notedDrugs.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setContextMode('NONE')}
+                      className={`truncate rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold transition ${
+                        contextMode === 'NONE'
+                          ? 'border-purple-400 bg-purple-500/15 text-purple-400'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-void)] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      Tema Livre (Geral)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Difficulty & Count */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      Nível
+                    </span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'GRADUACAO', label: 'Grad.' },
+                          { id: 'RESIDENCIA', label: 'Resid.' },
+                          { id: 'AVANCADO', label: 'Avanç.' },
+                        ] as { id: StudyQuizDifficulty; label: string }[]
+                      ).map((lvl) => (
+                        <button
+                          key={lvl.id}
+                          type="button"
+                          onClick={() => setDifficulty(lvl.id)}
+                          className={`rounded-lg border py-1 text-[10px] font-bold transition ${
+                            difficulty === lvl.id
+                              ? 'border-purple-400 bg-purple-500/20 text-purple-300'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-void)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {lvl.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      Questões
+                    </span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {[3, 5, 8].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setQuestionCount(n)}
+                          className={`font-mono-code rounded-lg border py-1 text-[11px] font-bold transition ${
+                            questionCount === n
+                              ? 'border-[var(--cyan-accent)] bg-cyan-500/20 text-[var(--cyan-accent)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-void)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {quizGenerationError && (
+                  <div className="flex items-start gap-2 rounded-xl border border-red-500/40 bg-red-500/15 p-2.5 text-[11px] text-red-400">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{quizGenerationError}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={
+                    isGeneratingQuiz ||
+                    (demandText.trim().length < 3 && contextMode === 'NONE')
+                  }
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-purple-500 py-2.5 text-xs font-bold text-white shadow transition hover:bg-purple-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isGeneratingQuiz ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Gerando questões inéditas via Gemini AI...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-4 w-4" />
+                      <span>Gerar {questionCount} Perguntas de Estudo</span>
+                    </>
+                  )}
+                </button>
+              </form>
+
+              {/* Saved Generated Decks Switcher */}
+              {aiStudyDecks.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                      Simulados Gerados ({aiStudyDecks.length})
+                    </span>
+                    <span className="text-[10px] text-[var(--text-muted)]">
+                      Salvos neste dispositivo
+                    </span>
+                  </div>
+                  <div className="flex gap-1.5 overflow-x-auto pb-1">
+                    {aiStudyDecks.map((deck) => {
+                      const isActive = activeDeck?.id === deck.id;
+                      const answered = Object.keys(deck.answersByQuestionId).length;
+                      return (
+                        <div
+                          key={deck.id}
+                          className={`flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] transition ${
+                            isActive
+                              ? 'border-purple-400 bg-purple-500/15 text-purple-300'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-void)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setActiveQuizDeckId(deck.id)}
+                            className="max-w-[165px] truncate font-bold"
+                            title={deck.deckTitle}
+                          >
+                            {deck.deckTitle} ({answered}/{deck.questions.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteAiStudyDeck(deck.id)}
+                            className="rounded p-0.5 text-[var(--text-muted)] hover:text-red-400"
+                            title="Excluir simulado"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Active AI Quiz Deck */}
+              {activeDeck && activeAiQuestion ? (
+                <div className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h4 className="font-display text-sm font-bold text-[var(--text-primary)]">
+                        {activeDeck.deckTitle}
+                      </h4>
+                      <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                        {activeDeck.studyFocusSummary}
+                      </p>
+                    </div>
+                    <span className="font-mono-code shrink-0 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-400">
+                      {deckStats.correct}/{activeDeck.questions.length}
+                    </span>
+                  </div>
+
+                  {/* Question Number Chips */}
+                  <div className="flex gap-1.5 overflow-x-auto pb-1">
+                    {activeDeck.questions.map((q, idx) => {
+                      const picked = activeDeck.answersByQuestionId[q.id];
+                      const answeredQ = picked !== undefined;
+                      const rightQ = picked === q.correctIndex;
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => setActiveAiQuestionIdx(idx)}
+                          className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                            idx === activeAiQuestionIdx
+                              ? 'border-[var(--cyan-accent)] bg-cyan-500/20 text-[var(--cyan-accent)]'
+                              : answeredQ
+                                ? rightQ
+                                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+                                  : 'border-red-500/40 bg-red-500/15 text-red-400'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-void)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          Q{idx + 1} {answeredQ ? (rightQ ? '✓' : '✗') : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Question Card */}
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-md border border-purple-500/40 bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-purple-300">
+                        {activeAiQuestion.specialty}
+                      </span>
+                      <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-void)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
+                        {activeAiQuestion.difficultyLabel}
+                      </span>
+                      {activeAiQuestion.relatedDrugName && (
+                        <span className="rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold text-[var(--cyan-accent)]">
+                          {activeAiQuestion.relatedDrugName}
+                        </span>
+                      )}
+                    </div>
+
+                    {activeAiQuestion.vignette && (
+                      <p className="leading-relaxed text-[var(--text-primary)]">
+                        {activeAiQuestion.vignette}
+                      </p>
+                    )}
+
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-void)] p-3 font-semibold text-[var(--cyan-accent)]">
+                      {activeAiQuestion.question}
+                    </div>
+
+                    <div className="space-y-2">
+                      {activeAiQuestion.options.map((opt, idx) => {
+                        const picked = aiChosenOpt === idx;
+                        const right = idx === activeAiQuestion.correctIndex;
+                        let cls =
+                          'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-purple-400';
+                        if (isAiAnswered) {
+                          if (right) {
+                            cls =
+                              'border-emerald-500 bg-emerald-500/15 text-emerald-500 font-semibold';
+                          } else if (picked && !right) {
+                            cls = 'border-red-500 bg-red-500/15 text-red-500';
+                          }
+                        }
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() =>
+                              answerAiQuestion(activeDeck.id, activeAiQuestion.id, idx)
+                            }
+                            className={`w-full rounded-xl border p-2.5 text-left text-xs transition ${cls}`}
+                          >
+                            <span className="font-mono-code mr-2 font-bold">
+                              {String.fromCharCode(65 + idx)})
+                            </span>
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {isAiAnswered && (
+                      <div
+                        className={`space-y-2 rounded-xl border p-3 ${
+                          isAiCorrect
+                            ? 'border-emerald-500/45 bg-emerald-500/10'
+                            : 'border-amber-500/45 bg-amber-500/10'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-bold">
+                          <CheckCircle2
+                            className={`h-4 w-4 ${
+                              isAiCorrect ? 'text-emerald-500' : 'text-amber-500'
+                            }`}
+                          />
+                          <span className={isAiCorrect ? 'text-emerald-500' : 'text-amber-500'}>
+                            {isAiCorrect
+                              ? 'Resposta Correta!'
+                              : `Gabarito: Alternativa ${String.fromCharCode(
+                                  65 + activeAiQuestion.correctIndex
+                                )}`}
+                          </span>
+                        </div>
+                        <p className="leading-relaxed text-[var(--text-primary)]">
+                          {activeAiQuestion.rationale}
+                        </p>
+                        {activeAiQuestion.clinicalPearl && (
+                          <div className="rounded-lg border border-amber-500/30 bg-[var(--bg-void)]/70 px-2.5 py-2 text-[11px]">
+                            <span className="font-bold text-amber-400">Pérola Clínica: </span>
+                            <span className="text-[var(--text-primary)]">
+                              {activeAiQuestion.clinicalPearl}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Navigation + Simulator Link */}
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={activeAiQuestionIdx === 0}
+                        onClick={() => setActiveAiQuestionIdx((i) => Math.max(0, i - 1))}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-void)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] disabled:opacity-40"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                        <span>Anterior</span>
+                      </button>
+
+                      {matchedCatalogDrug ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            selectDrug(matchedCatalogDrug);
+                            setActiveTab('cells');
+                            closeStudyDrawer();
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-bold text-[var(--cyan-accent)] hover:bg-cyan-500/25"
+                        >
+                          <PlayCircle className="h-3.5 w-3.5" />
+                          <span className="truncate max-w-[150px]">
+                            Simular {matchedCatalogDrug.name}
+                          </span>
+                        </button>
+                      ) : activeAiQuestion.relatedDrugName ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openAiDialogAndSynthesize(activeAiQuestion.relatedDrugName);
+                            closeStudyDrawer();
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-400 hover:bg-emerald-500/25"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span className="truncate max-w-[150px]">
+                            + IA: {activeAiQuestion.relatedDrugName}
+                          </span>
+                        </button>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        disabled={activeAiQuestionIdx >= activeDeck.questions.length - 1}
+                        onClick={() =>
+                          setActiveAiQuestionIdx((i) =>
+                            Math.min(activeDeck.questions.length - 1, i + 1)
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-void)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] disabled:opacity-40"
+                      >
+                        <span>Próxima</span>
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-void)] p-4 text-center text-[var(--text-muted)]">
+                  Escolha um tema rápido ou descreva sua demanda acima para gerar questões
+                  comentadas de farmacologia clínica em segundos.
+                </div>
+              )}
             </div>
           )}
 
