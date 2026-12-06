@@ -53,6 +53,7 @@ const SIMULATIONS_STORAGE_KEY = 'pharmasim_sims_v1';
 const COMPLETED_CASES_KEY = 'pharmasim_cases_v1';
 const AI_QUIZZES_STORAGE_KEY = 'pharmasim_ai_quizzes_v1';
 const THEME_STORAGE_KEY = 'pharmasim_theme_v1';
+export const MAX_CUSTOM_DRUGS = 1000;
 
 export type StudyDrawerTab = 'notes' | 'cases' | 'quiz' | 'simulations';
 
@@ -495,20 +496,42 @@ export const PharmaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const syncCustomDrugToCloudIfVerified = useCallback(
-    (drug: DrugEntity) => {
-      if (authUser?.emailVerified) {
-        void saveCustomDrugToCloud(authUser.uid, drug).catch((err) => {
-          console.error('Erro ao salvar fármaco no Firestore:', err);
-        });
+    async (drug: DrugEntity) => {
+      if (!authUser) return;
+      if (!authUser.emailVerified) {
+        showToast(
+          `${drug.name} salvo localmente. Confirme seu e-mail ou vincule o Google em Conta & Segurança para sincronizar na nuvem.`
+        );
+        return;
+      }
+      try {
+        await saveCustomDrugToCloud(authUser.uid, drug);
+      } catch (firstErr) {
+        try {
+          await authUser.getIdToken(true);
+          await saveCustomDrugToCloud(authUser.uid, drug);
+        } catch (err) {
+          console.error('Erro ao salvar fármaco no Firestore:', firstErr, err);
+          showToast(
+            `${drug.name} salvo neste dispositivo, mas não foi possível sincronizar na nuvem (verifique sua sessão em Conta & Segurança).`
+          );
+        }
       }
     },
-    [authUser]
+    [authUser, showToast]
   );
 
   const addDrugWithAi = useCallback(
     async (query: string) => {
       const trimmed = query.trim();
       if (!trimmed) return;
+      if (customDrugs.length >= MAX_CUSTOM_DRUGS) {
+        setAiUiState({
+          status: 'ERROR',
+          message: `Limite máximo de ${MAX_CUSTOM_DRUGS} fármacos personalizados atingido. Remova um fármaco personalizado antes de adicionar outro.`,
+        });
+        return;
+      }
       setAiUiState({ status: 'LOOKING_UP_DRUGBANK', query: trimmed });
 
       try {
@@ -568,7 +591,7 @@ export const PharmaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             completed = true;
             setCustomDrugs((prev) => [added, ...prev.filter((d) => d.id !== added.id)]);
             selectDrug(added);
-            syncCustomDrugToCloudIfVerified(added);
+            void syncCustomDrugToCloudIfVerified(added);
             setAiUiState({ status: 'SUCCESS', drug: added });
           } else if (eventName === 'error') {
             completed = true;
@@ -609,7 +632,7 @@ export const PharmaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setAiUiState({ status: 'ERROR', message: msg });
       }
     },
-    [selectDrug, syncCustomDrugToCloudIfVerified]
+    [customDrugs.length, selectDrug, syncCustomDrugToCloudIfVerified]
   );
 
   const requestSimulationFromServer = useCallback(
@@ -645,6 +668,11 @@ export const PharmaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addManualDrug = useCallback(
     async (input: ManualDrugInput, generateAiAnimation: boolean): Promise<DrugEntity> => {
+      if (customDrugs.length >= MAX_CUSTOM_DRUGS) {
+        throw new Error(
+          `Limite máximo de ${MAX_CUSTOM_DRUGS} fármacos personalizados atingido. Remova um fármaco personalizado antes de cadastrar outro.`
+        );
+      }
       const slug =
         input.name
           .trim()
@@ -711,11 +739,17 @@ export const PharmaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       setCustomDrugs((prev) => [created, ...prev.filter((d) => d.id !== created.id)]);
       selectDrug(created);
-      syncCustomDrugToCloudIfVerified(created);
+      void syncCustomDrugToCloudIfVerified(created);
       showToast(`${created.name} salvo com simulação molecular exclusiva.`);
       return created;
     },
-    [requestSimulationFromServer, selectDrug, showToast, syncCustomDrugToCloudIfVerified]
+    [
+      customDrugs.length,
+      requestSimulationFromServer,
+      selectDrug,
+      showToast,
+      syncCustomDrugToCloudIfVerified,
+    ]
   );
 
   const generateExclusiveSimulationForDrug = useCallback(
@@ -815,8 +849,13 @@ export const PharmaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ) => {
       setUserProfile((prev) => (prev ? { ...prev, ...updates } : prev));
       if (authUser?.emailVerified) {
-        await updateUserProfileInCloud(authUser.uid, updates);
-        showToast('Perfil atualizado na nuvem.');
+        try {
+          await updateUserProfileInCloud(authUser.uid, updates);
+          showToast('Perfil atualizado na nuvem.');
+        } catch (err) {
+          console.error('Erro ao atualizar perfil no Firestore:', err);
+          showToast('Alteração aplicada localmente; não foi possível sincronizar o perfil agora.');
+        }
       }
     },
     [authUser, showToast]

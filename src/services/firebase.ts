@@ -171,6 +171,7 @@ export async function linkCurrentUserWithGoogle() {
   if (!auth.currentUser) throw new Error('Usuário não autenticado.');
   const res = await linkWithPopup(auth.currentUser, googleProvider);
   await reload(res.user);
+  await res.user.getIdToken(true);
   return res.user;
 }
 
@@ -182,6 +183,7 @@ export async function linkCurrentUserWithEmailPassword(password: string) {
   const credential = EmailAuthProvider.credential(user.email, password);
   const res = await linkWithCredential(user, credential);
   await reload(res.user);
+  await res.user.getIdToken(true);
   return res.user;
 }
 
@@ -193,6 +195,7 @@ export async function resendCurrentVerificationEmail() {
 export async function reloadCurrentUser(): Promise<User | null> {
   if (!auth.currentUser) return null;
   await reload(auth.currentUser);
+  await auth.currentUser.getIdToken(true);
   return auth.currentUser;
 }
 
@@ -206,30 +209,92 @@ function sanitizeId(raw: string, fallbackPrefix = 'item'): string {
   return cleaned || `${fallbackPrefix}_${Date.now()}`;
 }
 
-function clampStr(val: string | undefined | null, maxLen: number, fallback = ''): string {
-  return String(val ?? fallback).trim().slice(0, maxLen);
+const VALID_THERAPEUTIC_AREAS = new Set([
+  'AVANCADOS_DOC',
+  'TUBERCULOSE',
+  'ANTIMICROBIANOS',
+  'SNC',
+  'ENDOCRINOLOGIA',
+  'ONCOLOGIA',
+  'TOXICOLOGIA',
+  'OUTROS_CLINICOS',
+]);
+
+const VALID_ANTIMICROBIAL_SUBTYPES = new Set([
+  'NONE',
+  'ANTIBIOTICO',
+  'ANTIFUNGICO',
+  'ANTIVIRAL',
+  'ANTIPARASITARIO',
+]);
+
+const VALID_CELLULAR_FLOWS = new Set([
+  'EXTERIOR_TO_MEMBRANE',
+  'MEMBRANE_TO_CYTOSOL',
+  'CYTOSOL_TO_NUCLEUS',
+  'CYTOSOL_TO_MITOCHONDRIA',
+  'PATHOGEN_ENVELOPE_TO_CORE',
+  'VESICLE_EXOCYTOSIS',
+  'SYNAPTIC_CLEFT_MODULATION',
+]);
+
+const VALID_INTERACTION_MODES = new Set([
+  'INHIBITION',
+  'ACTIVATION',
+  'ALLOSTERIC_PAM',
+  'COVALENT_BLOCK',
+  'PORE_LYSIS',
+  'GENE_SILENCING',
+]);
+
+const VALID_MOLECULE_SHAPES = new Set([
+  'HEX_SMALL',
+  'ANTIBODY_Y',
+  'PEPTIDE_CHAIN',
+  'ION_COMPLEX',
+  'PRODRUG_RING',
+]);
+
+function clampStr(val: string | undefined | null, maxLen: number, fallback = '', minLen = 0): string {
+  const trimmed = String(val ?? '').trim();
+  const resolved = trimmed.length >= minLen && trimmed.length > 0 ? trimmed : fallback.trim();
+  return resolved.slice(0, maxLen);
+}
+
+function clampColor(val: string | undefined | null, fallback: string): string {
+  const trimmed = String(val ?? '').trim();
+  return trimmed.length >= 4 && trimmed.length <= 24 ? trimmed : fallback;
 }
 
 function serializeCustomSimulation(sim: CustomMolecularSimulation): Record<string, unknown> {
+  const rawStages = Array.isArray(sim.stageLabels)
+    ? sim.stageLabels.map((s) => clampStr(s, 160, '')).filter(Boolean).slice(0, 3)
+    : [];
+  const stageLabels =
+    rawStages.length > 0
+      ? rawStages
+      : ['1. Ligação ao Alvo', '2. Modulação Bioquímica', '3. Resposta Celular ✓'];
+
   return {
-    archetype: clampStr(sim.archetype, 80, 'CUSTOM_MOLECULAR_SCENE'),
-    title: clampStr(sim.title, 220, 'Simulação Molecular Exclusiva'),
+    archetype: clampStr(sim.archetype, 80, 'CUSTOM_MOLECULAR_SCENE', 2),
+    title: clampStr(sim.title, 220, 'Simulação Molecular Exclusiva', 2),
     targetLabel: clampStr(sim.targetLabel, 140, 'Alvo Molecular'),
     cofactorLabel: clampStr(sim.cofactorLabel, 140, 'Cofator Celular'),
     reactantLabel: clampStr(sim.reactantLabel, 140, 'Via Intracelular'),
     pathwayLabel: clampStr(sim.pathwayLabel, 180, 'Transdução Bioquímica'),
     outcomeBanner: clampStr(sim.outcomeBanner, 180, 'EFEITO CELULAR ESTABELECIDO'),
-    stageLabels: (Array.isArray(sim.stageLabels) && sim.stageLabels.length > 0
-      ? sim.stageLabels
-      : ['1. Ligação ao Alvo', '2. Modulação Bioquímica', '3. Resposta Celular ✓']
-    )
-      .slice(0, 3)
-      .map((s) => clampStr(s, 160, 'Etapa')),
-    accentColor: clampStr(sim.accentColor, 24, '#00E5FF'),
-    secondaryColor: clampStr(sim.secondaryColor, 24, '#10B981'),
-    cellularFlow: sim.cellularFlow || 'EXTERIOR_TO_MEMBRANE',
-    interactionMode: sim.interactionMode || 'INHIBITION',
-    moleculeShape: sim.moleculeShape || 'HEX_SMALL',
+    stageLabels,
+    accentColor: clampColor(sim.accentColor, '#00E5FF'),
+    secondaryColor: clampColor(sim.secondaryColor, '#10B981'),
+    cellularFlow: VALID_CELLULAR_FLOWS.has(sim.cellularFlow)
+      ? sim.cellularFlow
+      : 'EXTERIOR_TO_MEMBRANE',
+    interactionMode: VALID_INTERACTION_MODES.has(sim.interactionMode)
+      ? sim.interactionMode
+      : 'INHIBITION',
+    moleculeShape: VALID_MOLECULE_SHAPES.has(sim.moleculeShape)
+      ? sim.moleculeShape
+      : 'HEX_SMALL',
     generatedByAi: Boolean(sim.generatedByAi),
     generatedAtMillis: Number(sim.generatedAtMillis || Date.now()),
   };
@@ -239,28 +304,42 @@ export function buildFirestoreCustomDrugPayload(
   uid: string,
   drug: DrugEntity,
   isUpdate: boolean,
-  existingCreatedAt?: FieldValue | unknown
+  _existingCreatedAt?: FieldValue | unknown
 ) {
   const safeId = sanitizeId(drug.id, 'custom');
-  const payload: Record<string, unknown> = {
-    ownerId: uid,
-    id: safeId,
+  const therapeuticArea = VALID_THERAPEUTIC_AREAS.has(String(drug.therapeuticArea))
+    ? String(drug.therapeuticArea)
+    : 'OUTROS_CLINICOS';
+  const antimicrobialSubtype = VALID_ANTIMICROBIAL_SUBTYPES.has(String(drug.antimicrobialSubtype))
+    ? String(drug.antimicrobialSubtype)
+    : 'NONE';
+
+  const mutableFields: Record<string, unknown> = {
     name: clampStr(drug.name, 160, 'Fármaco Personalizado'),
     drugBankId: clampStr(drug.drugBankId, 64, 'Custom'),
     molecularFormula: clampStr(drug.molecularFormula, 120, ''),
-    isFeaturedDocDrug: false,
-    isAiGenerated: Boolean(drug.isAiGenerated),
-    isManualCustom: Boolean(drug.isManualCustom),
-    therapeuticArea: drug.therapeuticArea || 'OUTROS_CLINICOS',
-    antimicrobialSubtype: drug.antimicrobialSubtype || 'NONE',
+    therapeuticArea,
+    antimicrobialSubtype,
     drugClass: clampStr(drug.drugClass, 200, 'Classe Farmacológica'),
-    primaryOrgan: clampStr(drug.primaryOrgan, 64, 'FIGADO'),
-    targetCellType: clampStr(drug.targetCellType, 64, 'HEPATOCITO'),
-    route: clampStr(drug.route, 80, 'VO'),
-    bioavailabilityPercent: Math.max(0, Math.min(100, Math.round(Number(drug.bioavailabilityPercent) || 0))),
-    tmaxHours: Math.max(0, Math.min(240, Number(drug.tmaxHours) || 1)),
-    halfLifeHours: Math.max(0.1, Math.min(5000, Number(drug.halfLifeHours) || 6)),
-    vdLiters: Math.max(0, Math.min(100000, Number(drug.vdLiters) || 40)),
+    primaryOrgan: clampStr(drug.primaryOrgan, 64, 'FIGADO', 2),
+    targetCellType: clampStr(drug.targetCellType, 64, 'HEPATOCITO', 2),
+    route: clampStr(drug.route, 80, 'VO', 1),
+    bioavailabilityPercent: Math.max(
+      0,
+      Math.min(100, Math.round(Number.isFinite(Number(drug.bioavailabilityPercent)) ? Number(drug.bioavailabilityPercent) : 0))
+    ),
+    tmaxHours: Math.max(
+      0,
+      Math.min(240, Number.isFinite(Number(drug.tmaxHours)) ? Number(drug.tmaxHours) : 1)
+    ),
+    halfLifeHours: Math.max(
+      0.1,
+      Math.min(5000, Number.isFinite(Number(drug.halfLifeHours)) && Number(drug.halfLifeHours) > 0 ? Number(drug.halfLifeHours) : 6)
+    ),
+    vdLiters: Math.max(
+      0,
+      Math.min(100000, Number.isFinite(Number(drug.vdLiters)) ? Number(drug.vdLiters) : 40)
+    ),
     proteinBindingPercent: Math.max(0, Math.min(100, Math.round(Number(drug.proteinBindingPercent) || 0))),
     clearanceRoute: clampStr(drug.clearanceRoute, 240, 'Hepática / Renal'),
     molecularTarget: clampStr(drug.molecularTarget, 300, 'Alvo Molecular'),
@@ -278,20 +357,29 @@ export function buildFirestoreCustomDrugPayload(
     interactionsAndToxicity: clampStr(drug.interactionsAndToxicity, 1400, ''),
     cellBiochemSteps: clampStr(drug.cellBiochemSteps, 1400, ''),
     drugBankSourceNote: clampStr(drug.drugBankSourceNote, 240, ''),
-    createdAtMillis: Number(drug.createdAtMillis || Date.now()),
     updatedAt: serverTimestamp(),
   };
 
   if (drug.customSimulation) {
-    payload.customSimulation = serializeCustomSimulation(drug.customSimulation);
-  }
-  if (!isUpdate) {
-    payload.createdAt = serverTimestamp();
-  } else if (existingCreatedAt) {
-    payload.createdAt = existingCreatedAt;
+    mutableFields.customSimulation = serializeCustomSimulation(drug.customSimulation);
   }
 
-  return { safeId, payload };
+  if (isUpdate) {
+    return { safeId, payload: mutableFields };
+  }
+
+  const createPayload: Record<string, unknown> = {
+    ...mutableFields,
+    ownerId: uid,
+    id: safeId,
+    isFeaturedDocDrug: false,
+    isAiGenerated: Boolean(drug.isAiGenerated),
+    isManualCustom: Boolean(drug.isManualCustom),
+    createdAtMillis: Number(drug.createdAtMillis || Date.now()),
+    createdAt: serverTimestamp(),
+  };
+
+  return { safeId, payload: createPayload };
 }
 
 export async function ensureUserAccountDocs(
@@ -403,16 +491,16 @@ export async function loadUserCloudBundle(uid: string): Promise<LoadedCloudBundl
   const simsPath = `users/${safeUid}/savedSimulations`;
 
   const [drugsSnap, favsSnap, notesSnap, simsSnap] = await Promise.all([
-    getDocs(query(collection(db, drugsPath), where('ownerId', '==', safeUid), limit(100))).catch((err) =>
+    getDocs(query(collection(db, drugsPath), where('ownerId', '==', safeUid), limit(1000))).catch((err) =>
       handleFirestoreError(err, OperationType.LIST, drugsPath)
     ),
-    getDocs(query(collection(db, favsPath), where('ownerId', '==', safeUid), limit(250))).catch((err) =>
+    getDocs(query(collection(db, favsPath), where('ownerId', '==', safeUid), limit(1000))).catch((err) =>
       handleFirestoreError(err, OperationType.LIST, favsPath)
     ),
-    getDocs(query(collection(db, notesPath), where('ownerId', '==', safeUid), limit(250))).catch((err) =>
+    getDocs(query(collection(db, notesPath), where('ownerId', '==', safeUid), limit(1000))).catch((err) =>
       handleFirestoreError(err, OperationType.LIST, notesPath)
     ),
-    getDocs(query(collection(db, simsPath), where('ownerId', '==', safeUid), limit(100))).catch((err) =>
+    getDocs(query(collection(db, simsPath), where('ownerId', '==', safeUid), limit(500))).catch((err) =>
       handleFirestoreError(err, OperationType.LIST, simsPath)
     ),
   ]);

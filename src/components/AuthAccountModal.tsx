@@ -218,8 +218,8 @@ export const AuthAccountModal: React.FC = () => {
           {!authUser ? (
             <>
               <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                Salve seus fármacos adicionados por IA ou manualmente, animações moleculares
-                exclusivas, favoritos, notas de estudo e simulações PK de forma privada na nuvem.
+                Salve seus fármacos adicionados por IA, animações moleculares exclusivas,
+                favoritos, notas de estudo e simulações PK de forma privada na nuvem.
               </p>
 
               {/* Google Primary Sign-In */}
@@ -490,6 +490,7 @@ export const AuthAccountModal: React.FC = () => {
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] p-2">
                   <p className="font-mono-code text-base font-bold tabular-nums text-[var(--cyan-accent)]">
                     {customDrugsCount}
+                    <span className="text-[10px] font-normal text-[var(--text-muted)]">/1000</span>
                   </p>
                   <p className="text-[10px] text-[var(--text-muted)]">Fármacos</p>
                 </div>

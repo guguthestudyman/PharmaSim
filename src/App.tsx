@@ -155,13 +155,13 @@ const PharmaSimShell: React.FC = () => {
         </main>
       </div>
 
-      {/* Floating Action Button (DrugBank + Gemini AI / Manual) */}
+      {/* Floating Action Button (DrugBank + Gemini AI) */}
       <button
         type="button"
         onClick={() => openAiDialog()}
         className="fixed bottom-20 right-4 z-40 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#00E5FF] text-[#06111C] shadow-lg shadow-cyan-500/30 transition hover:scale-105 hover:brightness-110 md:bottom-6 md:right-6"
-        aria-label="Adicionar fármaco com IA ou manualmente"
-        title="Adicionar fármaco com IA ou manualmente"
+        aria-label="Adicionar fármaco com DrugBank + IA"
+        title="Adicionar fármaco com DrugBank + IA"
       >
         <Sparkles className="h-5 w-5" />
       </button>

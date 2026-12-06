@@ -89,7 +89,7 @@ export const ComparativeTableScreen: React.FC = () => {
           className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-bold text-[var(--cyan-accent)] transition hover:bg-cyan-500/25"
         >
           <Sparkles className="h-3.5 w-3.5" />
-          <span>+ IA / Manual</span>
+          <span>+ Adicionar IA</span>
         </button>
       </div>
 

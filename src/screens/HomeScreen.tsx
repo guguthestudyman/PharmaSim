@@ -414,7 +414,7 @@ export const HomeScreen: React.FC = () => {
         className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold text-[var(--cyan-accent)] transition hover:border-[var(--cyan-accent)] hover:bg-[var(--bg-surface-2)]"
       >
         <Sparkles className="h-4 w-4" />
-        <span>Adicionar Fármaco (DrugBank + IA ou Cadastro Manual)</span>
+        <span>Adicionar Fármaco (DrugBank + IA)</span>
       </button>
 
       {/* Keep HomeIcon imported cleanly */}
